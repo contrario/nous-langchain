@@ -75,8 +75,8 @@ RESERVED = frozenset((
 
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _TIER = re.compile(r"Tier[0-3][A-B]?|Groq|Together|Fireworks|Cerebras")
-_PART = re.compile(r"\d+[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*|\d+")
-_COST = re.compile(r"\d{1,12}(\.\d{1,12})?")
+_PART = re.compile(r"[0-9]+[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*|[0-9]+")
+_COST = re.compile(r"[0-9]{1,12}(\.[0-9]{1,12})?")
 
 _TOP = ("events", "schema", "souls", "world")
 _WORLD = ("cost_cap", "currency", "max_ticks", "name")

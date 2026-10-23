@@ -28,6 +28,30 @@ def test_fallback_is_recorded_outside_the_surface(pricing):
         conform(decl, pricing, env)
 
 
+def test_the_served_model_is_not_read(pricing):
+    from langchain_core.messages import AIMessage
+
+    def served_elsewhere():
+        return AIMessage(content="ok", usage_metadata={
+            "input_tokens": 100, "output_tokens": 10, "total_tokens": 110},
+            response_metadata={"model_name": "gpt-5-mini"})
+    g = agent(Fake(model="claude-haiku-4-5", script=[served_elsewhere]))
+    decl = serialize(g, **decl_a())
+    rec = recorder(decl, pricing)
+    invoke(g, rec)
+    env = rec.finalize()
+    assert [e.soul for e in kinds(env, "llm_call")] == ["model"]
+    assert conform(decl, pricing, env).ok is True
+
+
+def test_the_readme_states_it():
+    from pathlib import Path
+    readme = Path(__file__).resolve().parent.parent / "README.md"
+    text = " ".join(readme.read_text().split())
+    assert ("does not read the model the provider reports serving"
+            in text)
+
+
 def _b_models(researcher="deepseek-flash"):
     return {"Router": Fake(model="gpt-5-mini", script=[ai()]),
             "Researcher": Fake(model=researcher, script=[ai()]),

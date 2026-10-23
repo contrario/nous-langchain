@@ -40,6 +40,16 @@ def test_a_refused_declaration(pricing):
     assert _code(lambda: NousRecorder(b"{}", pricing, **_kw(spec))) == 61
 
 
+def test_an_escaped_digit_declaration(pricing):
+    import json
+    from nous_langchain.record import NousRecorder
+    spec = spec_of(_decl(), pricing)
+    d = json.loads(_decl())
+    d["world"]["cost_cap"] = "\u0661.\u0665"
+    bad = json.dumps(d).encode("ascii")
+    assert _code(lambda: NousRecorder(bad, pricing, **_kw(spec))) == 61
+
+
 def test_an_unresolvable_declared_mind(pricing):
     from nous_langchain.record import NousRecorder
     spec = spec_of(_decl(), pricing)

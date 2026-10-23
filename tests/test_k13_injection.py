@@ -40,6 +40,21 @@ def test_emitter_refuses_injection(path):
         E.emit_bytes(_doc(**{path: INJECT[path]}))
 
 
+NO_SPACE = {
+    "souls.0.name": "a}",
+    "events.0": "x:y",
+    "world.name": "W{",
+    "events.1": "b{c",
+}
+
+
+@pytest.mark.parametrize("path", sorted(NO_SPACE))
+def test_a_name_with_syntax_and_no_space(path):
+    with pytest.raises(E.EmitRefused) as e:
+        E.emit_bytes(_doc(**{path: NO_SPACE[path]}))
+    assert e.value.code == 17
+
+
 def test_emitter_accepts_the_clean_doc():
     text = E.emit_bytes(_doc())
     assert "soul model {" in text

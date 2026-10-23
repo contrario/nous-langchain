@@ -36,6 +36,11 @@ neither of those things; it writes the declaration.
   LangChain's callback manager. Its token counts are the provider's,
   recorded as unattested. An attempt that errors is recorded with 0
   tokens; any charge for it is not seen.
+- The recorder names a model call's model from the request: LangChain's
+  ls_model_name and the call's invocation parameters. It does not read
+  the model the provider reports serving. A call the provider serves
+  with another model is recorded under the requested one, and core's
+  conformance check does not see the difference.
 - The recorder records no prompt, completion, tool argument or tool
   output.
 

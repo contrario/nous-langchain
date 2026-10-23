@@ -41,8 +41,90 @@ def test_over_the_size_cap():
     _refused(raw)
 
 
-def test_duplicate_keys():
-    _refused(b'{"schema": "nous-langchain/decl/1", "schema": "x"}')
+DUP = {
+    "top": ('{"schema": ', '{"schema": "%s", "schema": ' % E.SCHEMA),
+    "world": ('"world": {"name": "AgentLoop"',
+              '"world": {"name": "AgentLoop", "name": "AgentLoop"'),
+    "soul": ('"souls": [{"name": "model"',
+             '"souls": [{"name": "model", "name": "model"'),
+}
+
+
+@pytest.mark.parametrize("where", sorted(DUP))
+def test_duplicate_key_at_every_depth(where):
+    old, new = DUP[where]
+    text = json.dumps(_d())
+    assert text.count(old) == 1
+    with pytest.raises(E.EmitRefused) as e:
+        E.emit_bytes(text.replace(old, new).encode("ascii"))
+    assert e.value.code == 13
+
+
+ESCAPED = {
+    "cost_arabic": ("world", "cost_cap", "\u0661.\u0665", 21),
+    "cost_fullwidth": ("world", "cost_cap", "\uff10.\uff15", 21),
+    "mind_arabic": ("soul", "mind", "gpt-\u0665", 19),
+    "mind_fullwidth": ("soul", "mind", "gpt-\uff15", 19),
+}
+
+
+def _set(d, where, key, value):
+    {"top": d, "world": d["world"], "soul": d["souls"][0],
+     "events": d["events"]}[where][key] = value
+    return d
+
+
+@pytest.mark.parametrize("case", sorted(ESCAPED))
+def test_an_escaped_non_ascii_digit(case):
+    where, key, value, code = ESCAPED[case]
+    raw = _b(_set(_d(), where, key, value))
+    assert raw.isascii()
+    with pytest.raises(E.EmitRefused) as e:
+        E.emit_bytes(raw)
+    assert e.value.code == code
+
+
+FIELDS = [("top", "schema"), ("world", "name"), ("world", "cost_cap"),
+          ("world", "currency"), ("soul", "name"), ("soul", "mind"),
+          ("soul", "tier"), ("events", 0)]
+CHARS = ["\u0661", "\uff15", "\u00e9"]
+
+
+@pytest.mark.parametrize("char", CHARS, ids=["u0661", "uff15", "u00e9"])
+@pytest.mark.parametrize("field", FIELDS,
+                         ids=["%s.%s" % f for f in FIELDS])
+def test_every_string_field_refuses_an_escaped_non_ascii_char(field, char):
+    d = _d()
+    where, key = field
+    node = {"top": d, "world": d["world"], "soul": d["souls"][0],
+            "events": d["events"]}[where]
+    node[key] = node[key] + char
+    raw = _b(d)
+    assert raw.isascii()
+    _refused(raw)
+
+
+def test_cli_refuses_an_escaped_digit_rc_2(tmp_path):
+    bad = tmp_path / "in.json"
+    bad.write_bytes(_b(_set(_d(), "world", "cost_cap", "\u0661.\u0665")))
+    out = tmp_path / "out.nous"
+    p = subprocess.run([sys.executable, "-I", "-c",
+                        "import sys; sys.path.insert(0, %r); "
+                        "from nous_langchain.emit import main; "
+                        "sys.exit(main(sys.argv[1:]))" % str(SRC),
+                        str(bad), str(out)], capture_output=True, text=True)
+    assert p.returncode == 2, p.stderr
+    assert not out.exists()
+    assert "REFUSE 21" in p.stderr and "NOTHING_WRITTEN" in p.stderr
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["in.json"]
+
+
+def test_no_unicode_class_in_the_patterns():
+    import re
+    bad = [n for n, v in sorted(vars(E).items())
+           if isinstance(v, re.Pattern) and not v.flags & re.ASCII
+           and re.search(r"\\[dDwWsSbB]", v.pattern)]
+    assert bad == []
 
 
 @pytest.mark.parametrize("where", ["top", "world", "soul"])
