@@ -1,0 +1,132 @@
+"""The flow as ruled at 08:57Z: record, seal, verify, certify, each
+step its own process, the trace in core's persisted form."""
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from conftest import decl_b
+from g2_support import Fake, ai, chain, recorder
+from nous_langchain.emit import emit_bytes
+from nous_langchain.serialize import serialize
+
+ROOT = Path(__file__).resolve().parent.parent
+SEAL = ROOT / "tools" / "nlc_seal.py"
+NOUS = ("import sys\nsys.argv = ['nous'] + sys.argv[1:]\nimport cli\n"
+        "try:\n    rc = cli.main()\nexcept SystemExit as e:\n"
+        "    rc = e.code\nsys.exit(rc if isinstance(rc, int) else 1)\n")
+
+
+def _env(tmp):
+    home = tmp / "home"
+    home.mkdir(exist_ok=True)
+    return {"PATH": os.environ.get("PATH", ""), "HOME": str(home)}
+
+
+def _seal(args, cwd, tmp):
+    return subprocess.run([sys.executable, "-I", str(SEAL)] + args,
+                          cwd=cwd, capture_output=True, text=True,
+                          env=_env(tmp))
+
+
+def _nous(args, cwd, tmp):
+    return subprocess.run([sys.executable, "-I", "-c", NOUS] + args,
+                          cwd=cwd, capture_output=True, text=True,
+                          env=_env(tmp))
+
+
+def _prices():
+    return str(Path(os.environ["NLC_CORE_REPO"]) / "pricing"
+               / "defaults.toml")
+
+
+def _record(pricing, calls=None):
+    models = {"Router": Fake(model="gpt-5-mini", script=[ai()]),
+              "Researcher": Fake(model="deepseek-flash", script=[ai()]),
+              "Writer": Fake(model="claude-haiku-4-5", script=[ai()])}
+    g = chain(models, calls)
+    decl = serialize(g, **decl_b())
+    rec = recorder(decl, pricing)
+    g.invoke({"n": 0}, {"callbacks": [rec]})
+    return decl, rec.finalize()
+
+
+def _flow(pricing, tmp, form, calls=None):
+    decl, env = _record(pricing, calls)
+    w = tmp / "w"
+    w.mkdir()
+    (w / "b.nous").write_text(emit_bytes(decl))
+    if form == "nulls":
+        (w / "run.json").write_text(env.model_dump_json())
+    else:
+        (w / "run.json").write_text(json.dumps(env.persisted_dict(),
+                                               indent=2))
+    s = _seal(["run.json", "run.sealed.json"], w, tmp)
+    assert s.returncode == 0, s.stdout + s.stderr
+    assert "LANGCHAIN_MODULES 0" in s.stdout
+    v = _nous(["verify", "b.nous", "--smt", "--no-lint", "--prices",
+               _prices(), "--key-path", str(tmp / "op.key"),
+               "--manifest-out", "m.json"], w, tmp)
+    assert v.returncode == 0, v.stdout + v.stderr
+    c = _nous(["conformance", "verify", "run.sealed.json", "--manifest",
+               "m.json", "--prices", _prices(), "--source", "b.nous"],
+              w, tmp)
+    return w, c
+
+
+@pytest.mark.parametrize("form", ["nulls", "persisted"])
+def test_record_seal_verify_certify(pricing, tmp_path, form):
+    from conformance import verify_certificate_from_json
+    w, c = _flow(pricing, tmp_path, form)
+    assert c.returncode == 0, c.stdout + c.stderr
+    k = _nous(["conformance", "certify", "run.sealed.json", "--manifest",
+               "m.json", "--prices", _prices(), "--source", "b.nous",
+               "--out", "cert.json", "--key-path",
+               str(tmp_path / "op.key"), "--issued-utc",
+               "2026-10-23T00:00:00Z"], w, tmp_path)
+    assert k.returncode == 0, k.stdout + k.stderr
+    r = verify_certificate_from_json(*(
+        (w / n).read_text() for n in ("cert.json", "run.sealed.json",
+                                      "m.json")))
+    assert r.verdict == "PASS", r.errors
+    assert r.trace_binding.ok and r.trace_signature.ok
+
+
+def test_the_extra_call_fails(pricing, tmp_path):
+    _, c = _flow(pricing, tmp_path, "persisted", {"Router": 2})
+    assert c.returncode == 1
+    assert re.search(r"assumption_discharge\s+FAIL", c.stdout)
+
+
+def test_refusals_write_nothing(pricing, tmp_path):
+    _, env = _record(pricing)
+    w = tmp_path / "r"
+    w.mkdir()
+    (w / "run.json").write_text(json.dumps(env.persisted_dict()))
+    assert _seal(["run.json", "sealed.json"], w, tmp_path).returncode == 0
+    r1 = _seal(["sealed.json", "again.json"], w, tmp_path)
+    (w / "junk.json").write_text("not json")
+    r2 = _seal(["junk.json", "j.json"], w, tmp_path)
+    before = (w / "sealed.json").read_bytes()
+    r3 = _seal(["run.json", "sealed.json"], w, tmp_path)
+    assert [r.returncode for r in (r1, r2, r3)] == [2, 2, 2]
+    assert all("NOTHING_WRITTEN" in r.stdout for r in (r1, r2, r3))
+    assert not (w / "again.json").exists() and not (w / "j.json").exists()
+    assert (w / "sealed.json").read_bytes() == before
+
+
+def test_the_readme_names_the_flow():
+    text = (ROOT / "README.md").read_text()
+    m = re.search(r"^## Recording and sealing a run\n(.*?)(?=^## |\Z)",
+                  text, re.S | re.M)
+    assert m, "no section"
+    sec = m.group(1)
+    order = [sec.find(t) for t in ("NousRecorder", "tools/nlc_seal.py",
+                                   "nous conformance verify",
+                                   "nous conformance certify")]
+    assert all(i >= 0 for i in order) and order == sorted(order)
+    assert "persisted_dict" in sec

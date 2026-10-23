@@ -1,7 +1,7 @@
-"""K4.4: the wording lint over the package's own text. It refuses a
-translation framing ("translat", "import your", "convert your"), any
-enforcement word, and the reserved claim words. Tests are not scanned:
-they hold the planted phrases that drive this check red."""
+"""K4.4: the wording lint over the package's own text and tools/. It
+refuses a translation framing ("translat", "import your", "convert
+your"), any enforcement word, and the reserved claim words. Tests are not
+scanned: they hold the planted phrases that drive this check red."""
 import re
 from pathlib import Path
 
@@ -19,7 +19,12 @@ _RX = [re.compile(p, re.IGNORECASE) for p in PATTERNS]
 def scanned():
     files = [ROOT / "README.md", ROOT / "LICENSE", ROOT / "pyproject.toml"]
     files += sorted((ROOT / "src").rglob("*.py"))
+    files += sorted((ROOT / "tools").rglob("*.py"))
     return files
+
+
+def test_tools_are_scanned():
+    assert ROOT / "tools" / "nlc_seal.py" in scanned()
 
 
 def violations(path):

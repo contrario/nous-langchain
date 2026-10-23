@@ -30,7 +30,8 @@ neither of those things; it writes the declaration.
 - A name it cannot write as a NOUS identifier is refused, never
   renamed or escaped.
 - The recorder holds no key and signs nothing: the envelope it returns
-  is unsigned, and signing it is a separate step outside this package.
+  is unsigned. tools/nlc_seal.py, outside the installed package, seals
+  it in a separate process and stores no key.
 - The recorder sees only the model and tool calls that pass through
   LangChain's callback manager. Its token counts are the provider's,
   recorded as unattested. An attempt that errors is recorded with 0
@@ -51,6 +52,38 @@ neither of those things; it writes the declaration.
   run into core's TraceEnvelope (one llm_call per model call, one
   tool_call per tool call) and returns it unsigned. Needs the `record`
   extra: nous-lang and langchain-core >=1.2.22.
+
+## Recording and sealing a run
+
+Each step is its own process. The first needs LangChain; the others
+need only nous-lang.
+
+1. Record. Pass a `NousRecorder` in the run's callbacks, built from the
+   declaration and the three digests of the spec core derives from its
+   .nous. After the run, `finalize()` returns the unsigned envelope;
+   write it as `json.dumps(envelope.persisted_dict(), indent=2)`, the
+   form core's runner writes.
+2. Seal, in a venv of nous-lang:
+
+       python3 -I tools/nlc_seal.py run.json run.sealed.json
+
+   It seals the trace's canonical body with a key made in memory for
+   this run, as core's runner seals its own traces, writes the sealed
+   trace in core's persisted form and stores no key. Exit 0 sealed, 2
+   refused (nothing written), 64 usage.
+3. Verify, against the manifest `nous verify X.nous --smt` wrote:
+
+       nous conformance verify run.sealed.json --manifest m.json \
+           --prices P.toml --source X.nous
+
+4. Certify, under the operator's key:
+
+       nous conformance certify run.sealed.json --manifest m.json \
+           --prices P.toml --source X.nous --out conformance.json
+
+The seal shows that a trace is unchanged since it was sealed, against
+the key the trace carries; it names no party. Core checks a trace and a
+certificate against the keys they carry and pins neither.
 
 ## Tests
 
