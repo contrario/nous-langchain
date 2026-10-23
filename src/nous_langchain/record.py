@@ -1,0 +1,281 @@
+"""A LangChain callback handler that fills core's TraceRecorder.
+
+It observes; it changes no run. Each chat model call that passes
+through LangChain's callback manager becomes one llm_call of the graph
+node that made it (the langgraph_node metadata), with the provider's
+token counts and, as tick, the soul's own call ordinal. A call whose
+model resolves, through the pricing table, to another canonical model
+than the node's declared mind is recorded as soul "<node>@<canonical>",
+which no declaration holds. An attempt that errors is an llm_call with
+0 tokens; any charge for it is not seen. Each tool call becomes a
+tool_call labelled with the tool's name, under the soul and tick of the
+model call whose output asked for it. No prompt, completion, tool
+argument or tool output is recorded.
+
+finalize() returns core's TraceEnvelope unsigned, with the trust triple
+witnessed_run, realized, unattested. This module holds no key; the
+envelope is signed elsewhere. A call made outside LangChain's callback
+manager is not seen.
+
+Every refusal is a RecorderRefused with a code:
+  60 Python below 3.11            61 the declaration is refused
+  62 a declared mind the pricing table does not resolve
+  63 the subject binding is ill-formed or names another pricing table
+  64 the recorder faulted         65 a model not identified or resolved
+  66 usage_metadata missing or malformed
+  67 a cache write (v1 does not price cache writes)
+  68 a model call open at finalize, or ended without a start
+  69 a tool call no recorded model output asked for
+60 to 63 are raised at construction; the others are marked during the
+run and raised by finalize, the first one marked.
+"""
+from __future__ import annotations
+
+import sys
+import threading
+
+from langchain_core.callbacks import BaseCallbackHandler
+from pricing import PricingTable
+from trace_recorder import TraceRecorder, TraceRecorderError
+
+from nous_langchain import emit as _emit
+
+NO_NODE = "<no node>"
+_UNSUPPORTED = object()
+
+
+class RecorderRefused(Exception):
+    def __init__(self, code: int, reason: str) -> None:
+        super().__init__("REFUSE %d %s" % (code, reason))
+        self.code = code
+        self.reason = reason
+
+
+def _refuse(code: int, reason: str):
+    raise RecorderRefused(code, reason)
+
+
+def _model_name(meta: dict, params) -> tuple[str | None, str]:
+    names = []
+    v = meta.get("ls_model_name")
+    if isinstance(v, str) and v:
+        names.append(v)
+    if isinstance(params, dict):
+        for k in ("model", "model_name"):
+            v = params.get(k)
+            if isinstance(v, str) and v:
+                names.append(v)
+    if not names:
+        return None, "a model call names no model"
+    if len(set(names)) != 1:
+        return None, "a model call names %d different models" % len(
+            set(names))
+    return names[0], ""
+
+
+class NousRecorder(BaseCallbackHandler):
+    """Pass it in a run's callbacks; call finalize() once after the run."""
+
+    raise_error = False
+    run_inline = False
+
+    def __init__(self, declaration: bytes, pricing, *, nous_version: str,
+                 source_sha256: str, smt_spec_sha256: str,
+                 pricing_sha256: str, clock=None) -> None:
+        if sys.version_info < (3, 11):
+            _refuse(60, "Python %d.%d; 3.11 or later is required"
+                    % tuple(sys.version_info[:2]))
+        try:
+            doc = _emit.check(declaration)
+        except _emit.EmitRefused as e:
+            _refuse(61, "the declaration is refused: %s" % e)
+        if not isinstance(pricing, PricingTable):
+            _refuse(63, "pricing must be core's PricingTable")
+        try:
+            core = TraceRecorder(
+                nous_version, doc["world"]["name"], source_sha256,
+                smt_spec_sha256, pricing_sha256, clock,
+                evidence_kind="witnessed_run", cost_binding="realized",
+                provider_token_integrity="unattested")
+        except TraceRecorderError as e:
+            _refuse(63, str(e))
+        if pricing.sha256() != pricing_sha256:
+            _refuse(63, "the pricing table is not the one pricing_sha256 "
+                        "names")
+        minds = {}
+        for s in doc["souls"]:
+            try:
+                minds[s["name"]] = pricing.resolve(s["mind"])[0]
+            except KeyError:
+                _refuse(62, "declared mind %r of %r does not resolve"
+                        % (s["mind"], s["name"]))
+        self._pricing = pricing
+        self._minds = minds
+        self._core = core
+        self._lock = threading.Lock()
+        self._open: dict = {}
+        self._ticks: dict[str, int] = {}
+        self._asks: dict[str, tuple[str, int]] = {}
+        self._marks: list[tuple[int, str]] = []
+        self._fault: str | None = None
+
+    @property
+    def event_count(self) -> int:
+        return self._core.event_count
+
+    @property
+    def marks(self) -> tuple:
+        with self._lock:
+            return tuple(self._marks)
+
+    def _guard(self, name: str, fn, *args) -> None:
+        try:
+            with self._lock:
+                fn(*args)
+        except Exception as e:
+            with self._lock:
+                if self._fault is None:
+                    self._fault = "%s in %s" % (type(e).__name__, name)
+
+    def _mark(self, code: int, reason: str) -> None:
+        self._marks.append((code, reason))
+
+    def on_chat_model_start(self, serialized, messages, *, run_id,
+                            parent_run_id=None, tags=None, metadata=None,
+                            **kwargs):
+        self._guard("on_chat_model_start", self._on_start, run_id,
+                    metadata, kwargs.get("invocation_params"))
+
+    def on_llm_start(self, serialized, prompts, *, run_id,
+                     parent_run_id=None, tags=None, metadata=None,
+                     **kwargs):
+        self._guard("on_llm_start", self._on_completion_start, run_id)
+
+    def on_llm_end(self, response, *, run_id, parent_run_id=None,
+                   **kwargs):
+        self._guard("on_llm_end", self._on_end, run_id, response)
+
+    def on_llm_error(self, error, *, run_id, parent_run_id=None,
+                     **kwargs):
+        self._guard("on_llm_error", self._on_error, run_id)
+
+    def on_tool_start(self, serialized, input_str, *, run_id,
+                      parent_run_id=None, tags=None, metadata=None,
+                      inputs=None, **kwargs):
+        self._guard("on_tool_start", self._on_tool, serialized,
+                    kwargs.get("tool_call_id"))
+
+    def _on_start(self, run_id, metadata, params) -> None:
+        if run_id in self._open:
+            self._mark(68, "a model call started twice")
+        self._open[run_id] = _UNSUPPORTED
+        meta = metadata if isinstance(metadata, dict) else {}
+        node = meta.get("langgraph_node", NO_NODE)
+        if not isinstance(node, str) or not node:
+            self._mark(65, "langgraph_node is not a non-empty string")
+            return
+        name, why = _model_name(meta, params)
+        if name is None:
+            self._mark(65, "%s (node %r)" % (why, node))
+            return
+        try:
+            canonical = self._pricing.resolve(name)[0]
+        except KeyError:
+            self._mark(65, "model %r of node %r does not resolve in the "
+                           "pricing table" % (name, node))
+            return
+        declared = self._minds.get(node)
+        soul = (node if declared is None or declared == canonical
+                else "%s@%s" % (node, canonical))
+        tick = self._ticks.get(soul, 0)
+        self._ticks[soul] = tick + 1
+        self._open[run_id] = (soul, tick)
+
+    def _on_completion_start(self, run_id) -> None:
+        self._mark(65, "a completion-model call is outside v1")
+        self._open[run_id] = _UNSUPPORTED
+
+    def _take(self, run_id):
+        if run_id not in self._open:
+            self._mark(68, "a model call ended without a start")
+            return None
+        entry = self._open.pop(run_id)
+        return None if entry is _UNSUPPORTED else entry
+
+    def _on_end(self, run_id, response) -> None:
+        entry = self._take(run_id)
+        if entry is None:
+            return
+        soul, tick = entry
+        gens = getattr(response, "generations", None)
+        if not (isinstance(gens, list) and len(gens) == 1
+                and isinstance(gens[0], list) and len(gens[0]) == 1):
+            self._mark(66, "a model call of %r returned other than one "
+                           "generation" % soul)
+            return
+        msg = getattr(gens[0][0], "message", None)
+        for tc in getattr(msg, "tool_calls", None) or []:
+            tid = tc.get("id") if isinstance(tc, dict) else None
+            if isinstance(tid, str) and tid:
+                if tid in self._asks:
+                    self._mark(69, "a tool_call id was asked for twice")
+                self._asks[tid] = (soul, tick)
+        usage = getattr(msg, "usage_metadata", None)
+        if not isinstance(usage, dict):
+            self._mark(66, "a model call of %r has no usage_metadata"
+                       % soul)
+            return
+        tin, tout = usage.get("input_tokens"), usage.get("output_tokens")
+        if (type(tin) is not int or type(tout) is not int
+                or tin < 0 or tout < 0):
+            self._mark(66, "a model call of %r has token counts that are "
+                           "not non-negative ints" % soul)
+            return
+        details = usage.get("input_token_details")
+        written = 0
+        if details is not None:
+            written = (details.get("cache_creation", 0)
+                       if isinstance(details, dict) else None)
+        if type(written) is not int or written < 0:
+            self._mark(66, "a model call of %r has a malformed "
+                           "cache_creation" % soul)
+            return
+        if written > 0:
+            self._mark(67, "a model call of %r wrote %d cache tokens; v1 "
+                           "does not price cache writes" % (soul, written))
+            return
+        self._core.record_llm_call(soul, tick, tin, tout)
+
+    def _on_error(self, run_id) -> None:
+        entry = self._take(run_id)
+        if entry is not None:
+            soul, tick = entry
+            self._core.record_llm_call(soul, tick, 0, 0)
+
+    def _on_tool(self, serialized, tool_call_id) -> None:
+        name = (serialized.get("name") if isinstance(serialized, dict)
+                else None)
+        if not isinstance(name, str) or not name:
+            self._mark(69, "a tool call without a name")
+            return
+        ask = (self._asks.pop(tool_call_id, None)
+               if isinstance(tool_call_id, str) else None)
+        if ask is None:
+            self._mark(69, "a call of tool %r that no recorded model "
+                           "output asked for" % name)
+            return
+        soul, tick = ask
+        self._core.record_tool_call(soul, tick, "0", action=name)
+
+    def finalize(self):
+        """The unsigned TraceEnvelope, or RecorderRefused."""
+        with self._lock:
+            if self._fault is not None:
+                _refuse(64, "the recorder faulted (%s); its record is "
+                            "incomplete" % self._fault)
+            if self._marks:
+                _refuse(*self._marks[0])
+            if self._open:
+                _refuse(68, "%d model call(s) still open"
+                        % len(self._open))
+            return self._core.finalize()

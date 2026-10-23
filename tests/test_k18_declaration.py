@@ -1,5 +1,7 @@
 """K1.8: the emitted file says it is a declaration never run by NOUS, and
-no module of nous_langchain imports any module of core."""
+neither emit.py nor serialize.py imports any module of core. G2 narrows
+the second half: record.py imports trace_recorder and pricing of core
+and nothing else of it."""
 import ast
 import importlib.metadata
 import sys
@@ -36,10 +38,24 @@ def _core_top_level():
     return names
 
 
-def test_no_module_imports_core():
+def test_emit_and_serialize_import_no_core_module():
     core = _core_top_level()
-    for f in sorted(PKG.glob("*.py")):
-        assert not (_imports(f) & core), f.name
+    for name in ("__init__.py", "emit.py", "serialize.py"):
+        assert not (_imports(PKG / name) & core), name
+
+
+def test_every_module_is_checked():
+    assert sorted(f.name for f in PKG.glob("*.py")) == [
+        "__init__.py", "emit.py", "record.py", "serialize.py"]
+
+
+def test_record_imports_two_core_modules_and_langchain_core():
+    core = _core_top_level()
+    got = _imports(PKG / "record.py")
+    assert got & core == {"trace_recorder", "pricing"}
+    allowed = (set(sys.stdlib_module_names) | {"langchain_core",
+               "nous_langchain", "trace_recorder", "pricing"})
+    assert got <= allowed
 
 
 def test_emit_imports_only_the_standard_library():

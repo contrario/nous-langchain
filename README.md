@@ -29,6 +29,14 @@ neither of those things; it writes the declaration.
   block, and no recovery is declared.
 - A name it cannot write as a NOUS identifier is refused, never
   renamed or escaped.
+- The recorder holds no key and signs nothing: the envelope it returns
+  is unsigned, and signing it is a separate step outside this package.
+- The recorder sees only the model and tool calls that pass through
+  LangChain's callback manager. Its token counts are the provider's,
+  recorded as unattested. An attempt that errors is recorded with 0
+  tokens; any charge for it is not seen.
+- The recorder records no prompt, completion, tool argument or tool
+  output.
 
 ## Modules
 
@@ -39,6 +47,10 @@ neither of those things; it writes the declaration.
       python3 -I -m nous_langchain.emit IN.json OUT.nous
 
   Exit 0 written, 2 refused (nothing written), 64 usage.
+- `nous_langchain.record`: a LangChain callback handler that records a
+  run into core's TraceEnvelope (one llm_call per model call, one
+  tool_call per tool call) and returns it unsigned. Needs the `record`
+  extra: nous-lang and langchain-core >=1.2.22.
 
 ## Tests
 
