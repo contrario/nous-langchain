@@ -119,7 +119,10 @@ def serialize(graph, *, world, cost_cap, currency, max_ticks,
 
 
 def write(graph, json_path, nous_path, **decl) -> None:
-    """Write the declaration and its .nous, both or neither."""
+    """Write the declaration, then its .nous. A refusal writes neither.
+    If the .nous write fails, the JSON is removed, and a file that was at
+    json_path before is not restored. Equal paths leave one file, which
+    holds the .nous."""
     raw = serialize(graph, **decl)
     try:
         text = _emit.emit_bytes(raw)

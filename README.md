@@ -21,10 +21,13 @@ neither of those things; it writes the declaration.
   runs it.
 - It reads no graph topology. A compiled LangGraph graph can draw an
   edge a run does not take.
-- It does not see a tool called inside a node function, a subgraph
-  invoked inside a function, or a tool a middleware swaps per request.
-  A recorded tool call outside the declared events is refused by
-  core's conformance check.
+- The declaration lists the tools on the graph's ToolNodes and the
+  model-calling nodes the user declares, and nothing else: not a tool
+  called inside a node function, a subgraph invoked inside a function,
+  or a tool a middleware swaps per request. The recorder refuses to
+  finalize a run with a tool call whose name is not among the declared
+  events, the empty list included (69), or with a model call made
+  inside a nested graph (65).
 - Every heal block it writes is empty: core's validator requires the
   block, and no recovery is declared.
 - A name it cannot write as a NOUS identifier is refused, never
@@ -34,8 +37,14 @@ neither of those things; it writes the declaration.
   it in a separate process and stores no key.
 - The recorder sees only the model and tool calls that pass through
   LangChain's callback manager. Its token counts are the provider's,
-  recorded as unattested. An attempt that errors is recorded with 0
-  tokens; any charge for it is not seen.
+  recorded as unattested. An attempt that errors in LangChain is
+  recorded with 0 tokens and counts as a tick; any charge for it is not
+  seen. Attempts the provider's client retries inside one call are not
+  recorded at all: ChatOpenAI and ChatAnthropic retry twice by default
+  (langchain-openai 1.8.5, langchain-anthropic 1.7.13), and an attempt
+  that timed out may still have run at the provider. To have every
+  attempt recorded, set the model's max_retries to 0 and retry with
+  LangChain's ModelRetryMiddleware.
 - The recorder names a model call's model from the request: LangChain's
   ls_model_name and the call's invocation parameters. It does not read
   the model the provider reports serving. A call the provider serves
@@ -52,7 +61,9 @@ neither of those things; it writes the declaration.
 
       python3 -I -m nous_langchain.emit IN.json OUT.nous
 
-  Exit 0 written, 2 refused (nothing written), 64 usage.
+  Exit 0 written, 2 refused (nothing written), 64 usage. An input it
+  cannot read, an output path it cannot write, or JSON nested too deep
+  for Python's parser exits 1 with a traceback; nothing is written.
 - `nous_langchain.record`: a LangChain callback handler that records a
   run into core's TraceEnvelope (one llm_call per model call, one
   tool_call per tool call) and returns it unsigned. Needs the `record`
@@ -87,8 +98,15 @@ need only nous-lang.
            --prices P.toml --source X.nous --out conformance.json
 
 The seal shows that a trace is unchanged since it was sealed, against
-the key the trace carries; it names no party. Core checks a trace and a
-certificate against the keys they carry and pins neither.
+the key the trace carries; it names no party. nlc_seal.py makes a new
+key for every run, so a trace edited after the run and sealed again
+passes step 3 as the original does. Pinned to the operator's key, the
+--expect-signer option of core's conformance verify refuses a trace
+nlc_seal.py sealed, whose key is not the operator's. The certificate
+of step 4 is signed under the operator's manifest key; it evidences the
+operator's commitment to a trace, not that the trace is the run. By
+default core checks a trace and a certificate against the keys they
+carry and pins neither.
 
 ## Tests
 

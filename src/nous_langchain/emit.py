@@ -8,7 +8,9 @@ for conformance; it has souls and no nervous_system, and NOUS is never
 asked to run it.
 
   python3 -I -m nous_langchain.emit IN.json OUT.nous
-  exit 0 written, 2 refused, 64 usage.
+  exit 0 written, 2 refused, 64 usage. An input it cannot read, an
+  output path it cannot write, or JSON nested too deep for Python's
+  parser exits 1 with a traceback; nothing is written.
 """
 from __future__ import annotations
 
