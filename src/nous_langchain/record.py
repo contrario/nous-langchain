@@ -26,7 +26,8 @@ manager is not seen.
 Every refusal is a RecorderRefused with a code:
   60 Python below 3.11            61 the declaration is refused
   62 a declared mind the pricing table does not resolve
-  63 the subject binding is ill-formed or names another pricing table
+  63 the subject binding is ill-formed, names another pricing table, or
+     gives a source_sha256 that is not the sha256 of emit's .nous
   64 the recorder faulted         65 a model not identified or resolved,
                                      or called inside a nested graph
   66 usage_metadata missing or malformed
@@ -41,6 +42,7 @@ run and raised by finalize, the first one marked.
 """
 from __future__ import annotations
 
+import hashlib
 import sys
 import threading
 
@@ -121,6 +123,11 @@ class NousRecorder(BaseCallbackHandler):
             except KeyError:
                 _refuse(62, "declared mind %r of %r does not resolve"
                         % (s["mind"], s["name"]))
+        source = hashlib.sha256(
+            _emit.emit_bytes(declaration).encode("ascii")).hexdigest()
+        if source_sha256 != source:
+            _refuse(63, "source_sha256 is not the sha256 of the .nous "
+                        "emit writes for this declaration")
         self._pricing = pricing
         self._minds = minds
         self._events = frozenset(doc["events"])

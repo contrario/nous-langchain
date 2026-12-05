@@ -76,9 +76,11 @@ Each was measured on this package at 23dab796, with nous-lang 11.0.0.
 - Streaming through a non-default base_url. langchain-openai then sends
   no stream_options unless the model has stream_usage=True; a streamed
   run has no usage and is refused at finalize (66).
-- The source digest. The recorder takes the source_sha256 it is given
-  and does not check it against the declaration. The value that matches
-  core's manifest is the sha256 of emit's .nous for that declaration.
+- The spec digest. The recorder refuses, 63, a source_sha256 that is
+  not the sha256 of emit's .nous for its declaration, but takes the
+  smt_spec_sha256 it is given: the spec depends on core's version and
+  date. A trace recorded with another spec digest records normally, and
+  core's conformance then fails it at the binding check.
 - LangChain's LLM cache. A call answered from the cache is recorded as
   a full call with the cached token counts, and it uses a tick.
 - Reasoning, in core. Core's conformance multiplies output tokens by a
