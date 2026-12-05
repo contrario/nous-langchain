@@ -57,6 +57,36 @@ neither of those things; it writes the declaration.
 - The recorder records no prompt, completion, tool argument or tool
   output.
 
+## Known limits
+
+Each was measured on this package at 23dab796, with nous-lang 11.0.0.
+
+- Model names. The recorder prices a call under the model name its
+  request used. Core's shipped price table spells some names otherwise
+  (gpt-5-2 for gpt-5.2, gemini-3-1-pro) and holds no dated ids, so a
+  run on gpt-5.2, gemini-3.1-pro-preview, gemini-2.5-flash or
+  claude-haiku-4-5-20251001 is refused at finalize (65), not priced.
+- Module names. nous-lang installs 146 top-level modules, among them
+  pricing, parser and trace_recorder. An application directory holding
+  its own pricing.py makes the recorder's import fail (ImportError).
+- Charges outside the token count. Every recorded tool_call carries
+  tool_cost "0": a tool's own charge is not seen. A provider-side tool
+  handed to create_agent as a dict is not among the declared events.
+  Embedding calls are not recorded.
+- Streaming through a non-default base_url. langchain-openai then sends
+  no stream_options unless the model has stream_usage=True; a streamed
+  run has no usage and is refused at finalize (66).
+- The source digest. The recorder takes the source_sha256 it is given
+  and does not check it against the declaration. The value that matches
+  core's manifest is the sha256 of emit's .nous for that declaration.
+- LangChain's LLM cache. A call answered from the cache is recorded as
+  a full call with the cached token counts, and it uses a tick.
+- Reasoning, in core. Core's conformance multiplies output tokens by a
+  model's reasoning multiplier. For deepseek-r1 (5), a call of 1000 in
+  and 3000 out was priced 0.03355 by core against 0.00715 at list
+  rates. Where the provider's output_tokens already hold the reasoning
+  tokens, that counts them twice.
+
 ## Modules
 
 - `nous_langchain.serialize`: a compiled graph and the declarations to
@@ -114,13 +144,13 @@ carry and pins neither.
 
 ## Tests
 
-    NLC_CORE_REPO=<a checkout of contrario/nous> \
-    NLC_G0_B=<G0's B_chain.nous> python3 -m pytest
+    NLC_CORE_REPO=<a checkout of contrario/nous> python3 -m pytest
 
 They need nous-lang 7.0.0 or later with its smt extra, and the `test`
 extra (pytest, langchain, langchain-anthropic, langchain-openai,
-langchain-aws). B_chain.nous is part of the NOUS project's G0 evidence
-bundle, not of this repository.
+langchain-aws). tests/fixtures/B_chain.nous is G0's program from the
+NOUS project's evidence bundle; the tests check its sha256 before they
+read it.
 
 ## License
 

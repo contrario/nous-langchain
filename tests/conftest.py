@@ -1,10 +1,11 @@
 """Shared fixtures for the G1 kill criteria.
 
 NLC_CORE_REPO names a checkout of contrario/nous (for its pricing table);
-NLC_G0_B names G0's B_chain.nous. Both are required; a missing one fails,
-it never skips."""
+it is required, and a missing one fails, it never skips. G0's
+B_chain.nous is tests/fixtures/B_chain.nous, pinned by its sha256."""
 from __future__ import annotations
 
+import hashlib
 import os
 import tomllib
 from datetime import date
@@ -40,9 +41,17 @@ def pricing():
     return PricingTable.model_validate(tomllib.loads(p.read_text()))
 
 
+G0_B = Path(__file__).resolve().parent / "fixtures" / "B_chain.nous"
+G0_B_SHA256 = ("231b7967c702a2f5c8ed117bf1a909476a608b05"
+               "0703cf50a4b03e03b385a56b")
+
+
 @pytest.fixture(scope="session")
 def g0_b_text():
-    return _env_path("NLC_G0_B").read_text()
+    raw = G0_B.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != G0_B_SHA256:
+        pytest.fail("%s is not G0's B_chain.nous" % G0_B)
+    return raw.decode("ascii")
 
 
 class _St(TypedDict):

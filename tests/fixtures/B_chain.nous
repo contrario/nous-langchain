@@ -1,0 +1,57 @@
+# G0-B: a three-node LangGraph chain, one model call per node.
+
+world ResearchChain {
+    cost_cap: 0.20 USD
+    max_ticks: 1
+}
+
+message Plan {
+    query: string
+}
+
+message Notes {
+    body: string
+}
+
+message Report {
+    body: string
+}
+
+soul Router {
+    mind: gpt-5-mini @ Tier1
+    tokens: input=1000 output=200
+    instinct {
+        speak Plan(query: "q")
+    }
+    heal {
+        on error => retry(2, error)
+    }
+}
+
+soul Researcher {
+    mind: deepseek-flash @ Tier1
+    tokens: input=3000 output=1000
+    instinct {
+        let p = listen Router::Plan
+        speak Notes(body: "n")
+    }
+    heal {
+        on error => retry(2, error)
+    }
+}
+
+soul Writer {
+    mind: claude-haiku-4-5 @ Tier1
+    tokens: input=3000 output=1500
+    instinct {
+        let n = listen Researcher::Notes
+        speak Report(body: "r")
+    }
+    heal {
+        on error => retry(2, error)
+    }
+}
+
+nervous_system {
+    Router -> Researcher -> Writer
+}
