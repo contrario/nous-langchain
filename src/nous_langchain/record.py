@@ -7,9 +7,15 @@ token counts and, as tick, the soul's own call ordinal. A call whose
 model resolves, through the pricing table, to another canonical model
 than the node's declared mind is recorded as soul "<node>@<canonical>",
 which no declaration holds. An attempt that errors is an llm_call with
-0 tokens; any charge for it is not seen. Each tool call becomes a
-tool_call labelled with the tool's name, under the soul and tick of the
-model call whose output asked for it. No prompt, completion, tool
+0 tokens; any charge for it is not seen. A model call inside a graph
+invoked from a tool or a node function (its langgraph_checkpoint_ns
+holds "|") is refused, not booked on the outer node. Each execution of
+a tool call becomes a tool_call labelled with the tool's name, under the
+soul and tick of the model call whose output asked for it, so a retried
+call counts once per execution; a tool the declaration's events do not
+name is refused, the empty list included. Usage is checked by an
+allow-list: only cache_read among the input details and only reasoning
+among the output details may be positive. No prompt, completion, tool
 argument or tool output is recorded.
 
 finalize() returns core's TraceEnvelope unsigned, with the trust triple
@@ -21,11 +27,15 @@ Every refusal is a RecorderRefused with a code:
   60 Python below 3.11            61 the declaration is refused
   62 a declared mind the pricing table does not resolve
   63 the subject binding is ill-formed or names another pricing table
-  64 the recorder faulted         65 a model not identified or resolved
+  64 the recorder faulted         65 a model not identified or resolved,
+                                     or called inside a nested graph
   66 usage_metadata missing or malformed
-  67 a cache write (v1 does not price cache writes)
+  67 a usage detail v1 does not price: any positive input detail but
+     cache_read, any positive output detail but reasoning (cache
+     writes, cache TTL breakdowns, service tiers, audio)
   68 a model call open at finalize, or ended without a start
-  69 a tool call no recorded model output asked for
+  69 a tool call outside the declared events, or one no recorded model
+     output asked for
 60 to 63 are raised at construction; the others are marked during the
 run and raised by finalize, the first one marked.
 """
@@ -42,6 +52,8 @@ from nous_langchain import emit as _emit
 
 NO_NODE = "<no node>"
 _UNSUPPORTED = object()
+ALLOW_IN = frozenset({"cache_read"})
+ALLOW_OUT = frozenset({"reasoning"})
 
 
 class RecorderRefused(Exception):
@@ -111,6 +123,7 @@ class NousRecorder(BaseCallbackHandler):
                         % (s["mind"], s["name"]))
         self._pricing = pricing
         self._minds = minds
+        self._events = frozenset(doc["events"])
         self._core = core
         self._lock = threading.Lock()
         self._open: dict = {}
@@ -174,6 +187,11 @@ class NousRecorder(BaseCallbackHandler):
         if not isinstance(node, str) or not node:
             self._mark(65, "langgraph_node is not a non-empty string")
             return
+        ns = meta.get("langgraph_checkpoint_ns")
+        if isinstance(ns, str) and "|" in ns:
+            self._mark(65, "a model call inside a nested graph (node %r)"
+                       % node)
+            return
         name, why = _model_name(meta, params)
         if name is None:
             self._mark(65, "%s (node %r)" % (why, node))
@@ -231,19 +249,26 @@ class NousRecorder(BaseCallbackHandler):
             self._mark(66, "a model call of %r has token counts that are "
                            "not non-negative ints" % soul)
             return
-        details = usage.get("input_token_details")
-        written = 0
-        if details is not None:
-            written = (details.get("cache_creation", 0)
-                       if isinstance(details, dict) else None)
-        if type(written) is not int or written < 0:
-            self._mark(66, "a model call of %r has a malformed "
-                           "cache_creation" % soul)
-            return
-        if written > 0:
-            self._mark(67, "a model call of %r wrote %d cache tokens; v1 "
-                           "does not price cache writes" % (soul, written))
-            return
+        for field, allow in (("input_token_details", ALLOW_IN),
+                             ("output_token_details", ALLOW_OUT)):
+            details = usage.get(field)
+            if details is None:
+                continue
+            if not isinstance(details, dict):
+                self._mark(66, "a model call of %r has a malformed %s"
+                           % (soul, field))
+                return
+            for key in sorted(details):
+                v = details[key]
+                if type(v) is not int or v < 0:
+                    self._mark(66, "a model call of %r has a malformed "
+                                   "%s %r" % (soul, field, key))
+                    return
+                if v > 0 and key not in allow:
+                    self._mark(67, "a model call of %r has %s %r = %d; v1 "
+                                   "does not price it" % (soul, field, key,
+                                                          v))
+                    return
         self._core.record_llm_call(soul, tick, tin, tout)
 
     def _on_error(self, run_id) -> None:
@@ -258,7 +283,11 @@ class NousRecorder(BaseCallbackHandler):
         if not isinstance(name, str) or not name:
             self._mark(69, "a tool call without a name")
             return
-        ask = (self._asks.pop(tool_call_id, None)
+        if name not in self._events:
+            self._mark(69, "a call of tool %r outside the declared events "
+                           "%s" % (name, sorted(self._events)))
+            return
+        ask = (self._asks.get(tool_call_id)
                if isinstance(tool_call_id, str) else None)
         if ask is None:
             self._mark(69, "a call of tool %r that no recorded model "

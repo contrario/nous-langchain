@@ -56,7 +56,7 @@ neither of those things; it writes the declaration.
 - `nous_langchain.record`: a LangChain callback handler that records a
   run into core's TraceEnvelope (one llm_call per model call, one
   tool_call per tool call) and returns it unsigned. Needs the `record`
-  extra: nous-lang and langchain-core >=1.2.22.
+  extra: nous-lang >=7.0.0 and langchain-core >=1.2.22.
 
 ## Recording and sealing a run
 
@@ -95,9 +95,10 @@ certificate against the keys they carry and pins neither.
     NLC_CORE_REPO=<a checkout of contrario/nous> \
     NLC_G0_B=<G0's B_chain.nous> python3 -m pytest
 
-They need nous-lang built from contrario/nous at or after commit
-37b87837 with its smt extra, plus langchain and pytest. B_chain.nous is
-part of the NOUS project's G0 evidence bundle, not of this repository.
+They need nous-lang 7.0.0 or later with its smt extra, and the `test`
+extra (pytest, langchain, langchain-anthropic, langchain-openai,
+langchain-aws). B_chain.nous is part of the NOUS project's G0 evidence
+bundle, not of this repository.
 
 ## License
 
