@@ -8,12 +8,17 @@ for conformance; it has souls and no nervous_system, and NOUS is never
 asked to run it.
 
   python3 -I -m nous_langchain.emit IN.json OUT.nous
-  exit 0 written, 2 refused, 64 usage. An input it cannot read, an
-  output path it cannot write, or JSON nested too deep for Python's
-  parser exits 1 with a traceback; nothing is written.
+  exit 0 written, 2 refused, 64 usage. An input it cannot read (25) or
+  an output path it cannot write (26) is refused; nothing is written
+  unless it exits 0.
+
+What it accepts, core reads back unchanged: a model id part that starts
+with 0 and another digit is refused, as core's INT drops the zero, and a
+cost_cap core's float would read as another number is refused.
 """
 from __future__ import annotations
 
+import decimal
 import hashlib
 import json
 import os
@@ -79,6 +84,7 @@ _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _TIER = re.compile(r"Tier[0-3][A-B]?|Groq|Together|Fireworks|Cerebras")
 _PART = re.compile(r"[0-9]+[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*|[0-9]+")
 _COST = re.compile(r"[0-9]{1,12}(\.[0-9]{1,12})?")
+_ZERO = re.compile(r"0[0-9]")
 
 _TOP = ("events", "schema", "souls", "world")
 _WORLD = ("cost_cap", "currency", "max_ticks", "name")
@@ -146,6 +152,9 @@ def _model(v, where):
     for p in parts:
         if not _PART.fullmatch(p) or p in RESERVED:
             _refuse(19, "%s %r is not a model name" % (where, v))
+        if _ZERO.match(p):
+            _refuse(19, "%s %r has a part with a leading zero, which "
+                        "core reads without it" % (where, v))
     return v
 
 
@@ -163,7 +172,7 @@ def check(doc_bytes: bytes) -> dict:
                          parse_constant=_no_constant)
     except EmitRefused:
         raise
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         _refuse(12, "not JSON: %s" % str(e)[:60])
     _keys(doc, _TOP, "declaration")
     if doc["schema"] != SCHEMA:
@@ -176,6 +185,11 @@ def check(doc_bytes: bytes) -> dict:
              "max_ticks": _int(w["max_ticks"], 1, MAX_TICKS, "max_ticks")}
     if not _COST.fullmatch(world["cost_cap"]):
         _refuse(21, "cost_cap %r is not a decimal" % world["cost_cap"])
+    if "." in world["cost_cap"]:
+        read = str(float(world["cost_cap"]))
+        if decimal.Decimal(read) != decimal.Decimal(world["cost_cap"]):
+            _refuse(21, "cost_cap %r is read by core as %s" % (
+                world["cost_cap"], read))
     if world["currency"] not in ("USD", "EUR"):
         _refuse(21, "currency %r" % world["currency"])
     souls_in = doc["souls"]
@@ -257,12 +271,21 @@ def main(argv) -> int:
     if len(argv) != 2:
         sys.stderr.write("usage: python3 -I -m nous_langchain.emit IN OUT\n")
         return 64
-    with open(argv[0], "rb") as f:
-        raw = f.read(MAX_BYTES + 1)
+    try:
+        with open(argv[0], "rb") as f:
+            raw = f.read(MAX_BYTES + 1)
+    except OSError as e:
+        sys.stderr.write("REFUSE 25 cannot read %s: %s\nNOTHING_WRITTEN\n"
+                         % (argv[0], e.strerror or type(e).__name__))
+        return 2
     try:
         text = write(raw, argv[1])
     except EmitRefused as e:
         sys.stderr.write("%s\nNOTHING_WRITTEN\n" % e)
+        return 2
+    except OSError as e:
+        sys.stderr.write("REFUSE 26 cannot write %s: %s\nNOTHING_WRITTEN\n"
+                         % (argv[1], e.strerror or type(e).__name__))
         return 2
     sys.stdout.write("WROTE %s %s\n" % (
         argv[1], hashlib.sha256(text.encode("ascii")).hexdigest()))

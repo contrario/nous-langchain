@@ -32,6 +32,10 @@ neither of those things; it writes the declaration.
   block, and no recovery is declared.
 - A name it cannot write as a NOUS identifier is refused, never
   renamed or escaped.
+- A value core would read back as another value is refused: a model id
+  with a part that starts with 0 and another digit, as dated snapshot
+  ids do (gpt-5-mini-2025-08-07 is read as gpt-5-mini-2025-8-7, another
+  model), and a cost_cap that core's float reads as another number.
 - The recorder holds no key and signs nothing: the envelope it returns
   is unsigned. tools/nlc_seal.py, outside the installed package, seals
   it in a separate process and stores no key.
@@ -62,8 +66,8 @@ neither of those things; it writes the declaration.
       python3 -I -m nous_langchain.emit IN.json OUT.nous
 
   Exit 0 written, 2 refused (nothing written), 64 usage. An input it
-  cannot read, an output path it cannot write, or JSON nested too deep
-  for Python's parser exits 1 with a traceback; nothing is written.
+  cannot read (25) and an output path it cannot write (26) are refused
+  too.
 - `nous_langchain.record`: a LangChain callback handler that records a
   run into core's TraceEnvelope (one llm_call per model call, one
   tool_call per tool call) and returns it unsigned. Needs the `record`
