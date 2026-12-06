@@ -10,10 +10,12 @@ emitter refuses; a refusal writes no byte.
 """
 from __future__ import annotations
 
+import errno
 import importlib.metadata
 import json
 import os
 import re
+import tempfile
 
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
@@ -118,19 +120,48 @@ def serialize(graph, *, world, cost_cap, currency, max_ticks,
         _refuse(e.code, e.reason)
 
 
+def _stage(text: str, target: str) -> str:
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target),
+                               prefix=".nous_langchain_")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("ascii"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o644)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+    return tmp
+
+
 def write(graph, json_path, nous_path, **decl) -> None:
-    """Write the declaration, then its .nous. A refusal writes neither.
-    If the .nous write fails, the JSON is removed, and a file that was at
-    json_path before is not restored. Equal paths leave one file, which
-    holds the .nous."""
+    """Write the declaration and its .nous. A refusal writes neither, and
+    two paths that name one file are refused, 37. Both files are staged
+    beside their targets first; a failure while staging, or a target
+    that is a directory, leaves both targets as they were. Then the .nous
+    replaces its target and the JSON its own: two steps, not one, so a
+    failure between them leaves the new .nous beside the old JSON."""
     raw = serialize(graph, **decl)
     try:
         text = _emit.emit_bytes(raw)
     except _emit.EmitRefused as e:
         _refuse(e.code, e.reason)
-    _emit.write_text(raw.decode("ascii") + "\n", json_path)
+    jp = os.path.realpath(os.fspath(json_path))
+    np_ = os.path.realpath(os.fspath(nous_path))
+    if jp == np_ or (os.path.exists(jp) and os.path.exists(np_)
+                     and os.path.samefile(jp, np_)):
+        _refuse(37, "json_path and nous_path name one file")
+    staged = []
     try:
-        _emit.write_text(text, nous_path)
-    except BaseException:
-        os.unlink(os.fspath(json_path))
-        raise
+        for target, body in ((np_, text), (jp, raw.decode("ascii") + "\n")):
+            if os.path.isdir(target):
+                raise IsADirectoryError(errno.EISDIR, "is a directory",
+                                        target)
+            staged.append((_stage(body, target), target))
+        for tmp, target in staged:
+            os.replace(tmp, target)
+    finally:
+        for tmp, _ in staged:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
