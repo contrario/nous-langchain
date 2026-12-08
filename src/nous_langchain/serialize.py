@@ -4,9 +4,9 @@ declaration nous_langchain.emit reads.
 Under D1 it reads no topology: one soul per model-calling node the user
 declares, with the user's mind, tier and tokens, and one event label per
 tool registered on a ToolNode of the graph. It refuses a subgraph node,
-an attribute it reads that is absent, a langgraph outside the pinned
-range, a declared node the graph does not hold, and everything the
-emitter refuses; a refusal writes no byte.
+an attribute it reads that is absent, a langgraph or langgraph-prebuilt
+outside the pinned range, a declared node the graph does not hold, and
+everything the emitter refuses; a refusal writes no byte.
 """
 from __future__ import annotations
 
@@ -25,6 +25,8 @@ from nous_langchain import emit as _emit
 
 LANGGRAPH_MIN = (1, 2, 16)
 LANGGRAPH_BELOW = (1, 3, 0)
+PREBUILT_MIN = (1, 1, 0)
+PREBUILT_BELOW = (1, 2, 0)
 
 
 class SerializeRefused(Exception):
@@ -42,16 +44,24 @@ def _langgraph_version() -> str:
     return importlib.metadata.version("langgraph")
 
 
+def _prebuilt_version() -> str:
+    return importlib.metadata.version("langgraph-prebuilt")
+
+
 def _check_version() -> None:
-    v = _langgraph_version()
-    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v or "")
-    if not m:
-        _refuse(31, "langgraph version %r is not X.Y.Z" % v)
-    t = tuple(int(x) for x in m.groups())
-    if not LANGGRAPH_MIN <= t < LANGGRAPH_BELOW:
-        _refuse(31, "langgraph %s outside >=%s,<%s" % (
-            v, ".".join(map(str, LANGGRAPH_MIN)),
-            ".".join(map(str, LANGGRAPH_BELOW))))
+    for name, v, low, below in (
+            ("langgraph", _langgraph_version(), LANGGRAPH_MIN,
+             LANGGRAPH_BELOW),
+            ("langgraph-prebuilt", _prebuilt_version(), PREBUILT_MIN,
+             PREBUILT_BELOW)):
+        m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v or "")
+        if not m:
+            _refuse(31, "%s version %r is not X.Y.Z" % (name, v))
+        t = tuple(int(x) for x in m.groups())
+        if not low <= t < below:
+            _refuse(31, "%s %s outside >=%s,<%s" % (
+                name, v, ".".join(map(str, low)),
+                ".".join(map(str, below))))
 
 
 def _tools(graph) -> list:

@@ -1,19 +1,35 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "nous-langchain"
-version = "0.0.1"
+version = "0.1.0"
 description = "Declarations from a LangGraph graph for the NOUS cost obligation and conformance"
+readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "MIT"}
-dependencies = ["langgraph>=1.2.16,<1.3"]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Hlias Staurou", email = "support@nous-lang.org"}]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+dependencies = ["langgraph>=1.2.16,<1.3", "langgraph-prebuilt>=1.1.0,<1.2"]
 
 [project.optional-dependencies]
 test = ["pytest>=8", "langchain>=1.4", "langchain-anthropic>=1.7.13",
         "langchain-openai>=1.8.5", "langchain-aws>=1.10.0"]
 record = ["nous-lang>=7.0.0", "langchain-core>=1.2.22"]
+
+[project.urls]
+Repository = "https://github.com/contrario/nous-langchain"
+Issues = "https://github.com/contrario/nous-langchain/issues"
+NOUS = "https://nous-lang.org"
 
 [tool.setuptools.packages.find]
 where = ["src"]

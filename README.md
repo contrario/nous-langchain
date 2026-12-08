@@ -1,6 +1,9 @@
 # nous-langchain
 
-Status: 0.0.1, unreleased. Not on PyPI.
+Status: 0.1.0, alpha.
+
+    pip install nous-langchain              # the declaration writer
+    pip install "nous-langchain[record]"    # with the recorder
 
 This package writes a NOUS declaration from a compiled LangGraph graph
 and the numbers its user declares: for each model-calling node, a
