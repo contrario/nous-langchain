@@ -19,6 +19,16 @@ SEAL = ROOT / "tools" / "nlc_seal.py"
 NOUS = ("import sys\nsys.argv = ['nous'] + sys.argv[1:]\nimport cli\n"
         "try:\n    rc = cli.main()\nexcept SystemExit as e:\n"
         "    rc = e.code\nsys.exit(rc if isinstance(rc, int) else 1)\n")
+# __s516_nlc13_v1__ core's pricing retires gpt-5-mini after 2026-12-11 and
+# "nous verify" reads today's date: this flow's Router declares and
+# plays gpt-4o-mini (no removal date, cheaper, under cost_cap).
+ROUTER = "gpt-4o-mini"
+
+
+def _souls():
+    s = decl_b()["souls"]
+    s["Router"] = dict(s["Router"], mind=ROUTER)
+    return s
 
 
 def _env(tmp):
@@ -45,11 +55,11 @@ def _prices():
 
 
 def _record(pricing, calls=None):
-    models = {"Router": Fake(model="gpt-5-mini", script=[ai()]),
+    models = {"Router": Fake(model=ROUTER, script=[ai()]),
               "Researcher": Fake(model="deepseek-flash", script=[ai()]),
               "Writer": Fake(model="claude-haiku-4-5", script=[ai()])}
     g = chain(models, calls)
-    decl = serialize(g, **decl_b())
+    decl = serialize(g, **decl_b(souls=_souls()))
     rec = recorder(decl, pricing)
     g.invoke({"n": 0}, {"callbacks": [rec]})
     return decl, rec.finalize()
