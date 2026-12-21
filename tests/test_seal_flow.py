@@ -9,14 +9,27 @@ from pathlib import Path
 
 import pytest
 
-from conftest import decl_b
+from conftest import TODAY, decl_b
 from g2_support import Fake, ai, chain, recorder
+from nous_langchain import emit as _emit
 from nous_langchain.emit import emit_bytes
 from nous_langchain.serialize import serialize
 
 ROOT = Path(__file__).resolve().parent.parent
 SEAL = ROOT / "tools" / "nlc_seal.py"
-NOUS = ("import sys\nsys.argv = ['nous'] + sys.argv[1:]\nimport cli\n"
+# __dt_clock_v1__ core's verify reads the clock in smt_emit (emit_smt with
+# today=None) for pricing staleness (90 days under --smt) and model
+# removal. The child reads it at the date it is given, TODAY by default,
+# so the flow does not depend on the day it runs. The assert fails the
+# child if core stops reading the clock through that name.
+NOUS = ("import sys\nsys.argv = ['nous'] + sys.argv[1:]\n"
+        "import datetime as _dt\nimport smt_emit\n"
+        "assert smt_emit.datetime is _dt.datetime, 'smt_emit clock'\n"
+        "class _Day(_dt.datetime):\n"
+        "    @classmethod\n"
+        "    def now(cls, tz=None):\n"
+        "        return cls(%d, %d, %d, tzinfo=tz)\n"
+        "smt_emit.datetime = _Day\nimport cli\n"
         "try:\n    rc = cli.main()\nexcept SystemExit as e:\n"
         "    rc = e.code\nsys.exit(rc if isinstance(rc, int) else 1)\n")
 # __s516_nlc13_v1__ core's pricing retires gpt-5-mini after 2026-12-11 and
@@ -43,8 +56,9 @@ def _seal(args, cwd, tmp):
                           env=_env(tmp))
 
 
-def _nous(args, cwd, tmp):
-    return subprocess.run([sys.executable, "-I", "-c", NOUS] + args,
+def _nous(args, cwd, tmp, day=TODAY):
+    code = NOUS % (day.year, day.month, day.day)
+    return subprocess.run([sys.executable, "-I", "-c", code] + args,
                           cwd=cwd, capture_output=True, text=True,
                           env=_env(tmp))
 
@@ -140,3 +154,34 @@ def test_the_readme_names_the_flow():
                                    "nous conformance certify")]
     assert all(i >= 0 for i in order) and order == sorted(order)
     assert "persisted_dict" in sec
+
+
+def _verify_one(tmp, mind, day):
+    """nous verify --smt of a one-soul declaration, its clock at day."""
+    raw = json.dumps({"schema": _emit.SCHEMA,
+                      "world": {"name": "W", "cost_cap": "0.50",
+                                "currency": "USD", "max_ticks": 1},
+                      "souls": [{"name": "model", "mind": mind,
+                                 "tier": "Tier1", "input": 1000,
+                                 "output": 200}],
+                      "events": []}).encode("ascii")
+    w = tmp / "v"
+    w.mkdir()
+    (w / "b.nous").write_text(emit_bytes(raw))
+    return _nous(["verify", "b.nous", "--smt", "--no-lint", "--prices",
+                  _prices(), "--key-path", str(tmp / "op.key"),
+                  "--manifest-out", "m.json"], w, tmp, day)
+
+
+def test_c01_the_child_reads_the_given_date(tmp_path):
+    # gpt-5-mini is removed after 2026-12-11 in core's table; at TODAY it
+    # verifies, so the child did not read the real date.
+    v = _verify_one(tmp_path, "gpt-5-mini", TODAY)
+    assert v.returncode == 0, v.stdout + v.stderr
+
+
+def test_c02_a_given_late_date_reaches_the_staleness_check(tmp_path):
+    from datetime import date
+    v = _verify_one(tmp_path, "gpt-4o-mini", date(2027, 1, 25))
+    assert v.returncode != 0
+    assert "too old" in v.stdout + v.stderr

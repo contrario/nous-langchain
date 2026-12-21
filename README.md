@@ -1,6 +1,6 @@
 # nous-langchain
 
-Status: 0.1.0, alpha.
+Status: 0.1.1, alpha.
 
     pip install nous-langchain              # the declaration writer
     pip install "nous-langchain[record]"    # with the recorder
@@ -155,7 +155,9 @@ They need nous-lang 7.0.0 or later with its smt extra, and the `test`
 extra (pytest, langchain, langchain-anthropic, langchain-openai,
 langchain-aws). tests/fixtures/B_chain.nous is G0's program from the
 NOUS project's evidence bundle; the tests check its sha256 before they
-read it.
+read it. The seal-flow tests run core's CLI with the date core reads
+for pricing staleness and model removal set to 2026-10-23, so they do
+not depend on the day they run.
 
 ## License
 

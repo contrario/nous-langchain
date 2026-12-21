@@ -25,7 +25,7 @@ def test_r01_license_is_an_spdx_string():
 def test_r02_readme_and_version():
     assert PY["project"]["readme"] == "README.md"
     v = PY["project"]["version"]
-    assert v == "0.1.0"
+    assert v == "0.1.1"
     status = [ln for ln in (ROOT / "README.md").read_text().splitlines()
               if ln.startswith("Status:")]
     assert status and status[0].startswith("Status: %s," % v)
