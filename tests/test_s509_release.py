@@ -35,6 +35,7 @@ def test_r03_prebuilt_is_pinned():
     assert "langgraph-prebuilt>=1.1.0,<1.2" in PY["project"]["dependencies"]
 
 
+@pytest.mark.range_limit
 @pytest.mark.parametrize("ver", ["1.2.0", "1.0.9", "2.0.0", "1.1.0rc1"])
 def test_r04_prebuilt_outside_range_refuses_31(tmp_path, monkeypatch, ver):
     monkeypatch.setattr(S, "_prebuilt_version", lambda: ver)
@@ -57,8 +58,10 @@ def test_r06_workflow_pins_actions_and_confines_publish_rights():
     lines = text.splitlines()
     uses = [ln.strip() for ln in lines if ln.strip().startswith(("uses:",
                                                                  "- uses:"))]
-    assert uses and all(re.search(r"uses: [\w./-]+@[0-9a-f]{40}\s+#", u)
-                        for u in uses), uses
+    local = "uses: ./.github/workflows/tests.yml"
+    assert uses.count(local) == 1
+    assert all(re.search(r"uses: [\w./-]+@[0-9a-f]{40}\s+#", u)
+               for u in uses if u != local), uses
     assert "\npermissions: {}\n" in text
     assert "pull_request" not in text and 'tags: ["v*.*.*"]' in text
     jobs = re.split(r"\n  (?=[a-z]+:\n)", text.split("\njobs:\n", 1)[1])

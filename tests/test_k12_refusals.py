@@ -61,6 +61,7 @@ def test_toolnode_without_tools_by_name(tmp_path):
     _refuses_and_writes_nothing(tmp_path, g, **decl_a())
 
 
+@pytest.mark.range_limit
 @pytest.mark.parametrize("ver", ["1.3.0", "1.2.15", "2.0.0", "1.2.16rc1"])
 def test_langgraph_outside_pinned_range(tmp_path, monkeypatch, ver):
     monkeypatch.setattr(S, "_langgraph_version", lambda: ver)

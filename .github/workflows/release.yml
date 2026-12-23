@@ -1,7 +1,7 @@
 name: release
 # __s512_nlc24_v1__ actions on their Node 24 releases, as core's NP24 (S512)
-# __s516_nlc13_v1__ core pin 12.0.0 -> 13.0.0 (S516)
-# __s520_nlc14_v1__ core pin 13.0.0 -> 14.0.0 (S520)
+# __s509_ci_v1__ the test job is tests.yml, which takes core at the tag of
+# the nous-lang it installs: no core pin is kept here any more.
 
 # nous-langchain to PyPI, on a tag vX.Y.Z only. Composed from
 # contrario/nous's release.yml: the same pinned action SHAs.
@@ -22,34 +22,9 @@ permissions: {}
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    uses: ./.github/workflows/tests.yml
     permissions:
       contents: read
-    strategy:
-      fail-fast: true
-      matrix:
-        python: ["3.11", "3.12", "3.13"]
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
-        with:
-          repository: contrario/nous
-          ref: v14.0.0
-          path: core
-          persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
-        with:
-          python-version: ${{ matrix.python }}
-      - name: Install
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install "nous-lang[smt]==14.0.0" -e ".[test,record]"
-      - name: Test
-        env:
-          NLC_CORE_REPO: ${{ github.workspace }}/core
-        run: python -m pytest -q
 
   build:
     needs: test

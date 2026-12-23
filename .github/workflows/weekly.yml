@@ -1,0 +1,112 @@
+name: weekly
+# __s509_ci_v1__ What changes outside this repository: the newest
+# langgraph and langchain, core's main, and published advisories.
+# A red latest job at "admits" says the range in pyproject.toml shuts
+# the newest release out; its suite step says whether the code runs on it.
+# GitHub disables a schedule after 60 days without repository activity,
+# and mails a failure to whoever last edited the cron line.
+
+on:
+  schedule:
+    - cron: "37 5 * * 3"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  latest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Install the newest, past our own range
+        run: |
+          python -m pip install --require-hashes --no-deps -r .github/uv.txt
+          printf 'langgraph\nlanggraph-prebuilt\n' > "${RUNNER_TEMP}/override.txt"
+          uv pip install --python "$(command -v python)" \
+            --override "${RUNNER_TEMP}/override.txt" "nous-lang[smt]" -e ".[test,record]"
+          python -m pip list
+      - name: The core that was installed
+        id: core
+        run: |
+          V="$(python -c 'import importlib.metadata as m; print(m.version("nous-lang"))')"
+          echo "ref=v${V}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          repository: contrario/nous
+          ref: ${{ steps.core.outputs.ref }}
+          path: core
+          persist-credentials: false
+      - name: The declared range admits the newest
+        run: |
+          python -m pip freeze > "${RUNNER_TEMP}/all.txt"
+          grep -E '^(langgraph|langgraph-prebuilt|langchain)==' "${RUNNER_TEMP}/all.txt" > "${RUNNER_TEMP}/newest.txt"
+          cat "${RUNNER_TEMP}/newest.txt"
+          uv pip install --python "$(command -v python)" \
+            --dry-run . -r "${RUNNER_TEMP}/newest.txt"
+      - name: The suite with the range lifted
+        if: ${{ !cancelled() }}
+        env:
+          NLC_CORE_REPO: ${{ github.workspace }}/core
+          NLC_LIFT_RANGE: "1"
+        run: python -m pytest -q -m "not range_limit"
+
+  core-main:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          repository: contrario/nous
+          ref: main
+          path: core
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --require-hashes --no-deps -r .github/uv.txt
+          uv pip install --python "$(command -v python)" \
+            "./core[smt]" -e ".[test,record]"
+          python -m pip list
+      - name: Test
+        env:
+          NLC_CORE_REPO: ${{ github.workspace }}/core
+        run: python -m pytest -q
+
+  advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+      # What a user of the record extra gets today. The four ignored are
+      # cryptography's, fixed in 48.0.1, 49.0.0 and 50.0.0; nous-lang
+      # 14.0.0 requires cryptography <47. Remove them when core lifts it.
+      - name: Known advisories in what a user installs
+        run: |
+          python -m pip install --require-hashes --no-deps -r .github/uv.txt
+          uv venv --python 3.12 "${RUNNER_TEMP}/user"
+          uv pip install --python "${RUNNER_TEMP}/user/bin/python" ".[record]"
+          uv tool run pip-audit@2.10.1 --path "${RUNNER_TEMP}/user/lib/python3.12/site-packages" \
+            --ignore-vuln GHSA-537c-gmf6-5ccf --ignore-vuln CVE-2026-69247 \
+            --ignore-vuln CVE-2026-69248 --ignore-vuln CVE-2026-69249

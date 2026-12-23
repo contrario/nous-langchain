@@ -37,3 +37,6 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+markers = [
+    "range_limit: asserts the declared langgraph range itself",
+]

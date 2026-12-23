@@ -15,6 +15,14 @@ from typing import TypedDict
 import pytest
 
 TODAY = date(2026, 10, 23)
+
+# __s509_ci_v1__ weekly.yml runs the suite on a langgraph past the
+# declared range. The limit is lifted here, in the tests; the package
+# has no switch for it. Tests of the limit itself carry range_limit.
+if os.environ.get("NLC_LIFT_RANGE"):
+    from nous_langchain import serialize as _serialize
+    _serialize.LANGGRAPH_BELOW = (10 ** 6, 0, 0)
+    _serialize.PREBUILT_BELOW = (10 ** 6, 0, 0)
 B_SOULS = {
     "Router": {"mind": "gpt-5-mini", "tier": "Tier1",
                "input": 1000, "output": 200},
