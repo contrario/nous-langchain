@@ -34,7 +34,8 @@ NOUS = ("import sys\nsys.argv = ['nous'] + sys.argv[1:]\n"
         "    rc = e.code\nsys.exit(rc if isinstance(rc, int) else 1)\n")
 # __s516_nlc13_v1__ core's pricing retires gpt-5-mini after 2026-12-11 and
 # "nous verify" reads today's date: this flow's Router declares and
-# plays gpt-4o-mini (no removal date, cheaper, under cost_cap).
+# plays gpt-4o-mini (cheaper, under cost_cap; core's table removes it
+# after 2027-01-14, later than TODAY).
 ROUTER = "gpt-4o-mini"
 
 
@@ -180,8 +181,20 @@ def test_c01_the_child_reads_the_given_date(tmp_path):
     assert v.returncode == 0, v.stdout + v.stderr
 
 
-def test_c02_a_given_late_date_reaches_the_staleness_check(tmp_path):
-    from datetime import date
-    v = _verify_one(tmp_path, "gpt-4o-mini", date(2027, 1, 25))
-    assert v.returncode != 0
-    assert "too old" in v.stdout + v.stderr
+def test_c02_a_given_late_date_reaches_the_staleness_check(pricing,
+                                                           tmp_path):
+    # __s520_nlc14_v1__ the day comes from the pinned core's table: 90 days
+    # after the entry was verified it still verifies, at 91 core refuses it
+    # as too old. A model the table removes by then is refused as removed
+    # first, as gpt-4o-mini is from core 14.0.0 on.
+    from datetime import timedelta
+    mind = "claude-haiku-4-5"
+    _, entry = pricing.resolve(mind)
+    for days, ok in ((90, True), (91, False)):
+        t = tmp_path / str(days)
+        t.mkdir()
+        v = _verify_one(t, mind,
+                        entry.verified_date + timedelta(days=days))
+        out = v.stdout + v.stderr
+        assert (v.returncode == 0) is ok, out
+        assert ("too old" in out) is not ok, out
