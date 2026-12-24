@@ -16,6 +16,11 @@ PATTERNS = [
 _RX = [re.compile(p, re.IGNORECASE) for p in PATTERNS]
 
 
+# The one line that must hold a reserved word: core's own value in a
+# manifest, compared and never claimed.
+CORE_VALUE = ("record.py", 'VERDICT = "proven"')
+
+
 def scanned():
     files = [ROOT / "README.md", ROOT / "LICENSE", ROOT / "pyproject.toml"]
     files += sorted((ROOT / "src").rglob("*.py"))
@@ -30,6 +35,8 @@ def test_tools_are_scanned():
 def violations(path):
     out = []
     for n, line in enumerate(path.read_text().splitlines(), 1):
+        if (path.name, line) == CORE_VALUE:
+            continue
         for rx in _RX:
             if rx.search(line):
                 out.append("%s:%d %s" % (path.name, n, rx.pattern))
@@ -39,6 +46,11 @@ def violations(path):
 def test_every_scanned_file_exists():
     for f in scanned():
         assert f.is_file(), f
+
+
+def test_the_exempt_line_is_there_once():
+    lines = (ROOT / "src" / "nous_langchain" / "record.py").read_text()
+    assert lines.splitlines().count(CORE_VALUE[1]) == 1
 
 
 def test_package_text_is_clean():

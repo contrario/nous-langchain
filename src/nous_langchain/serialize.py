@@ -24,9 +24,9 @@ from langgraph.pregel import Pregel
 from nous_langchain import emit as _emit
 
 LANGGRAPH_MIN = (1, 2, 16)
-LANGGRAPH_BELOW = (1, 3, 0)
+LANGGRAPH_BELOW = (1, 4, 0)
 PREBUILT_MIN = (1, 1, 0)
-PREBUILT_BELOW = (1, 2, 0)
+PREBUILT_BELOW = (1, 3, 0)
 
 
 class SerializeRefused(Exception):

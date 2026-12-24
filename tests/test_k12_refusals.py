@@ -62,14 +62,15 @@ def test_toolnode_without_tools_by_name(tmp_path):
 
 
 @pytest.mark.range_limit
-@pytest.mark.parametrize("ver", ["1.3.0", "1.2.15", "2.0.0", "1.2.16rc1"])
+@pytest.mark.parametrize("ver", ["1.4.0", "1.2.15", "2.0.0", "1.2.16rc1"])
 def test_langgraph_outside_pinned_range(tmp_path, monkeypatch, ver):
     monkeypatch.setattr(S, "_langgraph_version", lambda: ver)
     _refuses_and_writes_nothing(tmp_path, make_chain(), **decl_b())
 
 
-def test_langgraph_inside_pinned_range(tmp_path, monkeypatch):
-    monkeypatch.setattr(S, "_langgraph_version", lambda: "1.2.16")
+@pytest.mark.parametrize("ver", ["1.2.16", "1.3.0", "1.3.6"])
+def test_langgraph_inside_pinned_range(tmp_path, monkeypatch, ver):
+    monkeypatch.setattr(S, "_langgraph_version", lambda: ver)
     j, n = tmp_path / "d.json", tmp_path / "d.nous"
     S.write(make_chain(), j, n, **decl_b())
     assert j.exists() and n.exists()

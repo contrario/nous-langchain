@@ -49,13 +49,20 @@ def test_every_module_is_checked():
         "__init__.py", "emit.py", "record.py", "serialize.py"]
 
 
-def test_record_imports_two_core_modules_and_langchain_core():
+def test_record_imports_three_core_modules_and_langchain_core():
     core = _core_top_level()
     got = _imports(PKG / "record.py")
-    assert got & core == {"trace_recorder", "pricing"}
+    assert got & core == {"trace_recorder", "pricing", "manifest"}
     allowed = (set(sys.stdlib_module_names) | {"langchain_core",
-               "nous_langchain", "trace_recorder", "pricing"})
+               "nous_langchain", "trace_recorder", "pricing", "manifest"})
     assert got <= allowed
+
+
+def test_record_loads_cores_manifest_only_in_from_manifest():
+    text = (PKG / "record.py").read_text()
+    lines = [ln for ln in text.splitlines() if "from manifest " in ln]
+    assert len(lines) == 1 and lines[0].startswith("        from manifest ")
+    assert "import manifest" not in text
 
 
 def test_emit_imports_only_the_standard_library():

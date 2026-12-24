@@ -37,12 +37,22 @@ Every refusal is a RecorderRefused with a code:
   68 a model call open at finalize, or ended without a start
   69 a tool call outside the declared events, or one no recorded model
      output asked for
-60 to 63 are raised at construction; the others are marked during the
-run and raised by finalize, the first one marked.
+  70 no run was seen: the recorder was not in the run's callbacks
+  71 a second run on one recorder; a resume of the first run on its
+     thread is not one
+  72 from_manifest: the manifest cannot be read, its signature does not
+     verify, or core's verdict in it is not that the bound holds
+  73 a core module imported here is not the file nous-lang installed
+60 to 63, 72 and 73 are raised at construction. 65 to 69 and 71 are
+marked during the run and raised by finalize, the first one marked; 64,
+an open call (68) and 70 are found by finalize.
 """
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
+import importlib.util
+import os
 import sys
 import threading
 
@@ -56,6 +66,9 @@ NO_NODE = "<no node>"
 _UNSUPPORTED = object()
 ALLOW_IN = frozenset({"cache_read"})
 ALLOW_OUT = frozenset({"reasoning"})
+CORE_MODULES = ("pricing", "trace_recorder")
+# core's word, in a manifest, for a bound its Z3 leg found to hold
+VERDICT = "proven"
 
 
 class RecorderRefused(Exception):
@@ -87,8 +100,48 @@ def _model_name(meta: dict, params) -> tuple[str | None, str]:
     return names[0], ""
 
 
+def _origin(name: str) -> str:
+    """The file of a module, without running one not yet imported."""
+    mod = sys.modules.get(name)
+    if mod is not None:
+        return getattr(mod, "__file__", None) or ""
+    spec = importlib.util.find_spec(name)
+    return (spec.origin if spec else None) or ""
+
+
+def _check_core(names=CORE_MODULES) -> None:
+    """73 unless each module is the file nous-lang installed: an
+    application's own pricing.py comes first on sys.path. An editable
+    install or a source checkout lists no such file: not checked."""
+    try:
+        dist = importlib.metadata.distribution("nous-lang")
+    except importlib.metadata.PackageNotFoundError:
+        return
+    listed = {str(f) for f in dist.files or ()}
+    for name in names:
+        if name + ".py" not in listed:
+            continue
+        want = os.path.realpath(str(dist.locate_file(name + ".py")))
+        got = os.path.realpath(_origin(name))
+        if got != want:
+            _refuse(73, "module %s is %s, not the one nous-lang installed"
+                    % (name, got))
+
+
+def _resumes(inputs) -> bool:
+    """What LangGraph is invoked with to go on from a checkpoint: None,
+    or a langgraph.types.Command that resumes, known by its type's name
+    so that this module does not import langgraph."""
+    if inputs is None:
+        return True
+    t = type(inputs)
+    return ((t.__module__, t.__name__) == ("langgraph.types", "Command")
+            and getattr(inputs, "resume", None) is not None)
+
+
 class NousRecorder(BaseCallbackHandler):
-    """Pass it in a run's callbacks; call finalize() once after the run."""
+    """Pass it in one run's callbacks, and in those of its resumes; call
+    finalize() once, after the run."""
 
     raise_error = False
     run_inline = False
@@ -99,6 +152,7 @@ class NousRecorder(BaseCallbackHandler):
         if sys.version_info < (3, 11):
             _refuse(60, "Python %d.%d; 3.11 or later is required"
                     % tuple(sys.version_info[:2]))
+        _check_core()
         try:
             doc = _emit.check(declaration)
         except _emit.EmitRefused as e:
@@ -138,6 +192,33 @@ class NousRecorder(BaseCallbackHandler):
         self._asks: dict[str, tuple[str, int]] = {}
         self._marks: list[tuple[int, str]] = []
         self._fault: str | None = None
+        self._runs: set = set()
+        self._top = False
+        self._thread = None
+
+    @classmethod
+    def from_manifest(cls, declaration: bytes, pricing, manifest: str, *,
+                      clock=None) -> "NousRecorder":
+        """A recorder bound to the manifest nous verify wrote for this
+        declaration's .nous: its text, whose digests are taken from it.
+        The signature is checked against the key the manifest carries,
+        which names no party."""
+        _check_core(CORE_MODULES + ("manifest",))
+        from manifest import parse_manifest_json, verify_manifest_signature
+        try:
+            m, signature, key = parse_manifest_json(manifest)
+            intact = verify_manifest_signature(m, signature, key)
+        except Exception as e:
+            _refuse(72, "the manifest cannot be read (%s)"
+                    % type(e).__name__)
+        if not intact:
+            _refuse(72, "the manifest's signature does not verify")
+        if m.verdict != VERDICT:
+            _refuse(72, "the manifest's verdict is %r" % m.verdict)
+        return cls(declaration, pricing, nous_version=m.nous_version,
+                   source_sha256=m.source_sha256,
+                   smt_spec_sha256=m.smt_spec_sha256,
+                   pricing_sha256=m.pricing_sha256, clock=clock)
 
     @property
     def event_count(self) -> int:
@@ -159,6 +240,17 @@ class NousRecorder(BaseCallbackHandler):
 
     def _mark(self, code: int, reason: str) -> None:
         self._marks.append((code, reason))
+
+    def on_chain_start(self, serialized, inputs, *, run_id,
+                       parent_run_id=None, tags=None, metadata=None,
+                       **kwargs):
+        self._guard("on_chain_start", self._on_run, run_id, parent_run_id,
+                    inputs, metadata)
+
+    def on_retriever_start(self, serialized, query, *, run_id,
+                           parent_run_id=None, tags=None, metadata=None,
+                           **kwargs):
+        self._guard("on_retriever_start", self._runs.add, run_id)
 
     def on_chat_model_start(self, serialized, messages, *, run_id,
                             parent_run_id=None, tags=None, metadata=None,
@@ -182,8 +274,23 @@ class NousRecorder(BaseCallbackHandler):
     def on_tool_start(self, serialized, input_str, *, run_id,
                       parent_run_id=None, tags=None, metadata=None,
                       inputs=None, **kwargs):
-        self._guard("on_tool_start", self._on_tool, serialized,
+        self._guard("on_tool_start", self._on_tool, run_id, serialized,
                     kwargs.get("tool_call_id"))
+
+    def _on_run(self, run_id, parent, inputs, metadata) -> None:
+        nested = parent is not None and parent in self._runs
+        self._runs.add(run_id)
+        if nested:
+            return
+        meta = metadata if isinstance(metadata, dict) else {}
+        thread = meta.get("thread_id")
+        if not self._top:
+            self._top = True
+            self._thread = thread
+        elif (thread is None or thread != self._thread
+                or not _resumes(inputs)):
+            self._mark(71, "a second run on one recorder; make a new one "
+                           "for each run")
 
     def _on_start(self, run_id, metadata, params) -> None:
         if run_id in self._open:
@@ -284,7 +391,8 @@ class NousRecorder(BaseCallbackHandler):
             soul, tick = entry
             self._core.record_llm_call(soul, tick, 0, 0)
 
-    def _on_tool(self, serialized, tool_call_id) -> None:
+    def _on_tool(self, run_id, serialized, tool_call_id) -> None:
+        self._runs.add(run_id)
         name = (serialized.get("name") if isinstance(serialized, dict)
                 else None)
         if not isinstance(name, str) or not name:
@@ -314,4 +422,7 @@ class NousRecorder(BaseCallbackHandler):
             if self._open:
                 _refuse(68, "%d model call(s) still open"
                         % len(self._open))
+            if not self._top and not self._core.event_count:
+                _refuse(70, "no run was seen; pass the recorder in the "
+                            "run's callbacks")
             return self._core.finalize()

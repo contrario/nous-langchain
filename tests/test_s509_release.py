@@ -32,11 +32,11 @@ def test_r02_readme_and_version():
 
 
 def test_r03_prebuilt_is_pinned():
-    assert "langgraph-prebuilt>=1.1.0,<1.2" in PY["project"]["dependencies"]
+    assert "langgraph-prebuilt>=1.1.0,<1.3" in PY["project"]["dependencies"]
 
 
 @pytest.mark.range_limit
-@pytest.mark.parametrize("ver", ["1.2.0", "1.0.9", "2.0.0", "1.1.0rc1"])
+@pytest.mark.parametrize("ver", ["1.3.0", "1.0.9", "2.0.0", "1.1.0rc1"])
 def test_r04_prebuilt_outside_range_refuses_31(tmp_path, monkeypatch, ver):
     monkeypatch.setattr(S, "_prebuilt_version", lambda: ver)
     with pytest.raises(S.SerializeRefused) as e:
@@ -46,8 +46,9 @@ def test_r04_prebuilt_outside_range_refuses_31(tmp_path, monkeypatch, ver):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_r05_prebuilt_inside_range_writes(tmp_path, monkeypatch):
-    monkeypatch.setattr(S, "_prebuilt_version", lambda: "1.1.0")
+@pytest.mark.parametrize("ver", ["1.1.0", "1.2.0"])
+def test_r05_prebuilt_inside_range_writes(tmp_path, monkeypatch, ver):
+    monkeypatch.setattr(S, "_prebuilt_version", lambda: ver)
     S.write(make_chain(), tmp_path / "d.json", tmp_path / "d.nous",
             **decl_b())
     assert (tmp_path / "d.json").exists() and (tmp_path / "d.nous").exists()

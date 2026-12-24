@@ -52,6 +52,14 @@ neither of those things; it writes the declaration.
   that timed out may still have run at the provider. To have every
   attempt recorded, set the model's max_retries to 0 and retry with
   LangChain's ModelRetryMiddleware.
+- A model call made where LangChain's run context does not reach, as in
+  a thread a node starts itself, is not seen, and the trace does not
+  show that it is missing. A recorder left out of the run's callbacks
+  altogether is refused at finalize (70).
+- One recorder records one run. A second one, a batch included, is
+  refused at finalize (71). A resume of the same run on its thread,
+  after an interrupt or a breakpoint, is that run: pass the same
+  recorder again, in the same process.
 - The recorder names a model call's model from the request: LangChain's
   ls_model_name and the call's invocation parameters. It does not read
   the model the provider reports serving. A call the provider serves
@@ -71,7 +79,8 @@ Each was measured on this package at 23dab796, with nous-lang 11.0.0.
   claude-haiku-4-5-20251001 is refused at finalize (65), not priced.
 - Module names. nous-lang installs 146 top-level modules, among them
   pricing, parser and trace_recorder. An application directory holding
-  its own pricing.py makes the recorder's import fail (ImportError).
+  its own pricing.py makes the recorder's import fail (ImportError) or,
+  where that file defines PricingTable too, its construction (73).
 - Charges outside the token count. Every recorded tool_call carries
   tool_cost "0": a tool's own charge is not seen. A provider-side tool
   handed to create_agent as a dict is not among the declared events.
@@ -79,11 +88,14 @@ Each was measured on this package at 23dab796, with nous-lang 11.0.0.
 - Streaming through a non-default base_url. langchain-openai then sends
   no stream_options unless the model has stream_usage=True; a streamed
   run has no usage and is refused at finalize (66).
-- The spec digest. The recorder refuses, 63, a source_sha256 that is
-  not the sha256 of emit's .nous for its declaration, but takes the
-  smt_spec_sha256 it is given: the spec depends on core's version and
-  date. A trace recorded with another spec digest records normally, and
-  core's conformance then fails it at the binding check.
+- The spec digest. NousRecorder's constructor refuses, 63, a
+  source_sha256 that is not the sha256 of emit's .nous for its
+  declaration, but takes the smt_spec_sha256 it is given: the spec
+  depends on core's version and date. A trace recorded with another
+  spec digest records normally, and core's conformance then fails it at
+  the binding check. NousRecorder.from_manifest takes the digests from
+  the manifest instead, and refuses one whose signature does not verify
+  (72) or that names another declaration or pricing table (63).
 - LangChain's LLM cache. A call answered from the cache is recorded as
   a full call with the cached token counts, and it uses a tick.
 - Reasoning, in core. Core's conformance multiplies output tokens by a
@@ -95,7 +107,7 @@ Each was measured on this package at 23dab796, with nous-lang 11.0.0.
 ## Modules
 
 - `nous_langchain.serialize`: a compiled graph and the declarations to
-  JSON. Needs langgraph >=1.2.16,<1.3.
+  JSON. Needs langgraph >=1.2.16,<1.4.
 - `nous_langchain.emit`: that JSON to .nous, standard library only.
 
       python3 -I -m nous_langchain.emit IN.json OUT.nous
@@ -113,11 +125,30 @@ Each was measured on this package at 23dab796, with nous-lang 11.0.0.
 Each step is its own process. The first needs LangChain; the others
 need only nous-lang.
 
-1. Record. Pass a `NousRecorder` in the run's callbacks, built from the
-   declaration and the three digests of the spec core derives from its
-   .nous. After the run, `finalize()` returns the unsigned envelope;
-   write it as `json.dumps(envelope.persisted_dict(), indent=2)`, the
-   form core's runner writes.
+1. Record. First let core check the .nous and write its manifest:
+
+       nous verify X.nous --smt --prices P.toml --manifest-out m.json
+
+   Then build a `NousRecorder` from the declaration, the same prices and
+   that manifest, and pass it in the run's callbacks. After the run,
+   `finalize()` returns the unsigned envelope; it is written here in the
+   form core's runner writes:
+
+   ```python
+   import json
+   from pathlib import Path
+
+   from pricing import load_pricing
+   from nous_langchain.record import NousRecorder
+
+   recorder = NousRecorder.from_manifest(
+       Path("X.json").read_bytes(), load_pricing(Path("P.toml")),
+       Path("m.json").read_text())
+   graph.invoke(inputs, {"callbacks": [recorder]})
+   envelope = recorder.finalize()
+   Path("run.json").write_text(
+       json.dumps(envelope.persisted_dict(), indent=2))
+   ```
 2. Seal, in a venv of nous-lang:
 
        python3 -I tools/nlc_seal.py run.json run.sealed.json
