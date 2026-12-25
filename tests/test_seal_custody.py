@@ -22,22 +22,31 @@ BANNED = ("load_pem_private_key", "load_der_private_key",
           "load_or_create_keypair", "default_key_path")
 
 
-def _tree():
-    return ast.parse(SEAL.read_text())
+def _tree(path=SEAL):
+    return ast.parse(path.read_text())
 
 
-def test_tools_holds_only_the_seal():
-    assert sorted(p.name for p in TOOLS.iterdir()
-                  if p.name != "__pycache__") == ["nlc_seal.py"]
-
-
-def test_imports_are_the_stdlib_core_and_cryptography():
+def _imported(path):
     got = set()
-    for n in ast.walk(_tree()):
+    for n in ast.walk(_tree(path)):
         if isinstance(n, ast.Import):
             got |= {a.name.split(".")[0] for a in n.names}
         elif isinstance(n, ast.ImportFrom) and n.level == 0:
             got.add(n.module.split(".")[0])
+    return got
+
+
+def test_tools_holds_the_seal_and_one_reader_without_keys():
+    assert sorted(p.name for p in TOOLS.iterdir()
+                  if p.name != "__pycache__") == ["check_dist.py",
+                                                  "nlc_seal.py"]
+    assert _imported(TOOLS / "check_dist.py") == {
+        "__future__", "hashlib", "packaging", "pathlib", "subprocess",
+        "sys", "tarfile", "tomllib", "zipfile"}
+
+
+def test_imports_are_the_stdlib_core_and_cryptography():
+    got = _imported(SEAL)
     assert {"nous_trace", "cryptography"} <= got
     assert got <= set(sys.stdlib_module_names) | {"nous_trace",
                                                   "cryptography"}

@@ -178,6 +178,18 @@ operator's commitment to a trace, not that the trace is the run. By
 default core checks a trace and a certificate against the keys they
 carry and pins neither.
 
+## The published files
+
+The release workflow builds the wheel and the sdist from the tagged
+commit twice, and publishes only if the two builds match byte for byte.
+From 0.2.0 on, a release's two files, downloaded into one directory, can
+be compared with the commit in a checkout of this repository:
+
+    python3 -I tools/check_dist.py DIR v0.2.0
+
+It needs the packaging library, extracts nothing and names the first
+kind of difference it finds.
+
 ## Tests
 
     NLC_CORE_REPO=<a checkout of contrario/nous> python3 -m pytest

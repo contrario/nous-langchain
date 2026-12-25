@@ -110,3 +110,8 @@ jobs:
           uv tool run pip-audit@2.10.1 --path "${RUNNER_TEMP}/user/lib/python3.12/site-packages" \
             --ignore-vuln GHSA-537c-gmf6-5ccf --ignore-vuln CVE-2026-69247 \
             --ignore-vuln CVE-2026-69248 --ignore-vuln CVE-2026-69249
+      - name: Known advisories in what builds and installs it
+        if: ${{ !cancelled() }}
+        run: |
+          uv tool run pip-audit@2.10.1 --disable-pip --require-hashes -r .github/build.txt
+          uv tool run pip-audit@2.10.1 --disable-pip --require-hashes -r .github/uv.txt

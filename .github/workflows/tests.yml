@@ -4,6 +4,7 @@ name: tests
 # lowest-direct installs the lowest versions pyproject.toml admits,
 # highest the newest: the floors are read from there, not kept twice.
 # Core is checked out at the tag of the nous-lang that was installed.
+# dist.yml builds the wheel and the sdist, the ones release.yml publishes.
 
 on:
   push:
@@ -58,14 +59,19 @@ jobs:
           NLC_CORE_REPO: ${{ github.workspace }}/core
         run: python -m pytest -q
 
+  dist:
+    uses: ./.github/workflows/dist.yml
+    permissions:
+      contents: read
+
   all:
     if: ${{ always() }}
-    needs: test
+    needs: [test, dist]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Every leg passed
         env:
-          RESULT: ${{ needs.test.result }}
-        run: test "${RESULT}" = success
+          RESULTS: ${{ needs.test.result }} ${{ needs.dist.result }}
+        run: test "${RESULTS}" = "success success"

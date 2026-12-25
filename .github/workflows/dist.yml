@@ -1,0 +1,74 @@
+name: dist
+# __s509_dist_v1__ The wheel and the sdist, built once here for every push
+# and for a release. The second job builds them again in another path, with
+# other file times, umask, time zone and hash seed, and compares digests:
+# it evidences that the build is a function of the commit and of the tools
+# pinned in build.txt on this runner image. Another zlib compresses to
+# other bytes; tools/check_dist.py compares contents, whatever the zlib.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          python -m pip install --require-hashes --no-deps --only-binary :all: -r .github/build.txt
+          SDE="$(git log -1 --format=%ct)"
+          SOURCE_DATE_EPOCH="${SDE}" python -m build --no-isolation
+      - name: The files hold the commit and nothing else
+        run: python -I tools/check_dist.py dist
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  rebuild:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          path: elsewhere/again
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Build again, elsewhere and at another time
+        working-directory: elsewhere/again
+        env:
+          TZ: Asia/Tokyo
+          PYTHONHASHSEED: "7"
+        run: |
+          python -m pip install --require-hashes --no-deps --only-binary :all: -r .github/build.txt
+          SDE="$(git log -1 --format=%ct)"
+          umask 077
+          find . -path ./.git -prune -o -type f -exec touch -d '2001-02-03 04:05Z' {} +
+          SOURCE_DATE_EPOCH="${SDE}" python -m build --no-isolation
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with:
+          name: dist
+          path: first/
+      - name: The same bytes
+        run: |
+          (cd first && sha256sum -- *) > "${RUNNER_TEMP}/first.txt"
+          (cd elsewhere/again/dist && sha256sum -- *) > "${RUNNER_TEMP}/again.txt"
+          cat "${RUNNER_TEMP}/first.txt"
+          diff "${RUNNER_TEMP}/first.txt" "${RUNNER_TEMP}/again.txt"

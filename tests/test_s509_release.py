@@ -18,8 +18,8 @@ WF = ROOT / ".github" / "workflows" / "release.yml"
 def test_r01_license_is_an_spdx_string():
     assert PY["project"]["license"] == "MIT"
     assert PY["project"]["license-files"] == ["LICENSE"]
-    assert any(re.fullmatch(r"setuptools>=(7[7-9]|[89]\d)(\.\d+)*", r)
-               for r in PY["build-system"]["requires"])
+    assert PY["build-system"] == {"requires": ["flit_core>=4.2,<5"],
+                                  "build-backend": "flit_core.buildapi"}
 
 
 def test_r02_readme_and_version():
@@ -67,7 +67,7 @@ def test_r06_workflow_pins_actions_and_confines_publish_rights():
     assert "pull_request" not in text and 'tags: ["v*.*.*"]' in text
     jobs = re.split(r"\n  (?=[a-z]+:\n)", text.split("\njobs:\n", 1)[1])
     by = {j.split(":", 1)[0].strip(): j for j in jobs}
-    assert set(by) == {"test", "build", "publish"}, sorted(by)
+    assert set(by) == {"test", "tag", "publish"}, sorted(by)
     for name, body in by.items():
         assert ("id-token: write" in body) == (name == "publish"), name
     assert "name: pypi" in by["publish"]
@@ -75,6 +75,5 @@ def test_r06_workflow_pins_actions_and_confines_publish_rights():
 
 
 def test_r07_sdist_carries_the_test_tree():
-    m = (ROOT / "MANIFEST.in").read_text().split()
-    text = " ".join(m)
-    assert all("graft %s" % d in text for d in ("tests", "tools", ".github"))
+    assert set(PY["tool"]["flit"]["sdist"]["include"]) == {
+        ".github/", ".gitignore", "tests/", "tools/"}

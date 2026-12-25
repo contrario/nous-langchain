@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=77.0", "wheel"]
-build-backend = "setuptools.build_meta"
+requires = ["flit_core>=4.2,<5"]
+build-backend = "flit_core.buildapi"
 
 [project]
 name = "nous-langchain"
@@ -31,8 +31,8 @@ Repository = "https://github.com/contrario/nous-langchain"
 Issues = "https://github.com/contrario/nous-langchain/issues"
 NOUS = "https://nous-lang.org"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.flit.sdist]
+include = [".github/", ".gitignore", "tests/", "tools/"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
