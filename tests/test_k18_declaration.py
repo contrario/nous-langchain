@@ -1,7 +1,7 @@
 """K1.8: the emitted file says it is a declaration never run by NOUS, and
 neither emit.py nor serialize.py imports any module of core. G2 narrows
-the second half: record.py imports trace_recorder and pricing of core
-and nothing else of it."""
+the second half: record.py imports trace_recorder and pricing of core,
+its manifest inside from_manifest alone, and nothing else of it."""
 import ast
 import importlib.metadata
 import sys
@@ -45,8 +45,9 @@ def test_emit_and_serialize_import_no_core_module():
 
 
 def test_every_module_is_checked():
-    assert sorted(f.name for f in PKG.glob("*.py")) == [
-        "__init__.py", "emit.py", "record.py", "serialize.py"]
+    assert sorted(f.name for f in PKG.iterdir()
+                  if f.name != "__pycache__") == [
+        "__init__.py", "emit.py", "py.typed", "record.py", "serialize.py"]
 
 
 def test_record_imports_three_core_modules_and_langchain_core():

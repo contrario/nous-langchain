@@ -16,12 +16,16 @@ import json
 import os
 import re
 import tempfile
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.pregel import Pregel
 
 from nous_langchain import emit as _emit
+
+if TYPE_CHECKING:
+    from nous_langchain.emit import StrPath
 
 LANGGRAPH_MIN = (1, 2, 16)
 LANGGRAPH_BELOW = (1, 4, 0)
@@ -36,7 +40,7 @@ class SerializeRefused(Exception):
         self.reason = reason
 
 
-def _refuse(code: int, reason: str):
+def _refuse(code: int, reason: str) -> NoReturn:
     raise SerializeRefused(code, reason)
 
 
@@ -64,7 +68,7 @@ def _check_version() -> None:
                 ".".join(map(str, below))))
 
 
-def _tools(graph) -> list:
+def _tools(graph: Any) -> tuple[dict[str, Any], list[str]]:
     if not isinstance(graph, CompiledStateGraph):
         _refuse(30, "not a compiled StateGraph: %s" % type(graph).__name__)
     try:
@@ -78,7 +82,7 @@ def _tools(graph) -> list:
             _refuse(32, "the graph holds a subgraph")
     except AttributeError:
         _refuse(30, "graph.get_subgraphs is absent")
-    tools = set()
+    tools: set[str] = set()
     for name in sorted(nodes):
         try:
             runnable = nodes[name].runnable
@@ -101,8 +105,8 @@ def _tools(graph) -> list:
     return nodes, sorted(tools)
 
 
-def serialize(graph, *, world, cost_cap, currency, max_ticks,
-              souls) -> bytes:
+def serialize(graph: Any, *, world: str, cost_cap: str, currency: str,
+              max_ticks: int, souls: dict[str, dict[str, Any]]) -> bytes:
     """Return the canonical JSON declaration, checked by the emitter."""
     _check_version()
     nodes, tools = _tools(graph)
@@ -145,7 +149,8 @@ def _stage(text: str, target: str) -> str:
     return tmp
 
 
-def write(graph, json_path, nous_path, **decl) -> None:
+def write(graph: Any, json_path: StrPath, nous_path: StrPath,
+          **decl: Any) -> None:
     """Write the declaration and its .nous. A refusal writes neither, and
     two paths that name one file are refused, 37. Both files are staged
     beside their targets first; a failure while staging, or a target
@@ -153,10 +158,7 @@ def write(graph, json_path, nous_path, **decl) -> None:
     replaces its target and the JSON its own: two steps, not one, so a
     failure between them leaves the new .nous beside the old JSON."""
     raw = serialize(graph, **decl)
-    try:
-        text = _emit.emit_bytes(raw)
-    except _emit.EmitRefused as e:
-        _refuse(e.code, e.reason)
+    text = _emit.emit_bytes(raw)    # checked by serialize: no refusal left
     jp = os.path.realpath(os.fspath(json_path))
     np_ = os.path.realpath(os.fspath(nous_path))
     if jp == np_ or (os.path.exists(jp) and os.path.exists(np_)

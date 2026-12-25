@@ -75,7 +75,8 @@ def test_y06_one_test_job():
 def test_y11_one_build_compared_with_a_second():
     jobs = DOC["tests.yml"]["jobs"]
     assert jobs["dist"]["uses"] == DIST
-    assert jobs["all"]["needs"] == ["test", "dist"]
+    assert jobs["all"]["needs"] == ["test", "checks", "dist"]
+    assert jobs["all"]["steps"][0]["run"].count("success") == 3
     assert set(_on("dist.yml")) == {"workflow_call"}
     building = [n for n in WF if "python -m build" in WF[n]]
     assert building == ["dist.yml"]
@@ -84,6 +85,21 @@ def test_y11_one_build_compared_with_a_second():
     assert "diff " in d["rebuild"]["steps"][-1]["run"]
     assert any("tools/check_dist.py dist" in s.get("run", "")
                for s in d["build"]["steps"])
+
+
+def test_y14_types_and_coverage_are_checked():
+    import tomllib
+    py = tomllib.loads((DOT.parent / "pyproject.toml").read_text())
+    cov, mypy = py["tool"]["coverage"], py["tool"]["mypy"]
+    assert cov["report"]["fail_under"] == 100 and cov["run"]["branch"]
+    assert mypy["strict"] is True
+    assert all(re.fullmatch(r"\w+==[\d.]+", r)
+               for r in py["dependency-groups"]["check"])
+    runs = " ".join(s.get("run", "")
+                    for s in DOC["tests.yml"]["jobs"]["checks"]["steps"])
+    for cmd in ("mypy -p nous_langchain\n", "mypy tools\n",
+                "coverage run -m pytest -q\n", "coverage report\n"):
+        assert "python -m " + cmd in runs
 
 
 def test_y12_the_build_runs_four_pinned_wheels():

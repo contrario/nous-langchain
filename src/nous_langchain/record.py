@@ -55,12 +55,21 @@ import importlib.util
 import os
 import sys
 import threading
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from langchain_core.callbacks import BaseCallbackHandler
 from pricing import PricingTable
 from trace_recorder import TraceRecorder, TraceRecorderError
 
 from nous_langchain import emit as _emit
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from uuid import UUID
+
+    from langchain_core.messages import BaseMessage
+    from langchain_core.outputs import LLMResult
+    from trace_recorder import TraceEnvelope
 
 NO_NODE = "<no node>"
 _UNSUPPORTED = object()
@@ -78,11 +87,12 @@ class RecorderRefused(Exception):
         self.reason = reason
 
 
-def _refuse(code: int, reason: str):
+def _refuse(code: int, reason: str) -> NoReturn:
     raise RecorderRefused(code, reason)
 
 
-def _model_name(meta: dict, params) -> tuple[str | None, str]:
+def _model_name(meta: dict[str, Any], params: Any
+                ) -> tuple[str | None, str]:
     names = []
     v = meta.get("ls_model_name")
     if isinstance(v, str) and v:
@@ -109,7 +119,7 @@ def _origin(name: str) -> str:
     return (spec.origin if spec else None) or ""
 
 
-def _check_core(names=CORE_MODULES) -> None:
+def _check_core(names: tuple[str, ...] = CORE_MODULES) -> None:
     """73 unless each module is the file nous-lang installed: an
     application's own pricing.py comes first on sys.path. An editable
     install or a source checkout lists no such file: not checked."""
@@ -128,7 +138,7 @@ def _check_core(names=CORE_MODULES) -> None:
                     % (name, got))
 
 
-def _resumes(inputs) -> bool:
+def _resumes(inputs: Any) -> bool:
     """What LangGraph is invoked with to go on from a checkpoint: None,
     or a langgraph.types.Command that resumes, known by its type's name
     so that this module does not import langgraph."""
@@ -146,9 +156,10 @@ class NousRecorder(BaseCallbackHandler):
     raise_error = False
     run_inline = False
 
-    def __init__(self, declaration: bytes, pricing, *, nous_version: str,
-                 source_sha256: str, smt_spec_sha256: str,
-                 pricing_sha256: str, clock=None) -> None:
+    def __init__(self, declaration: bytes, pricing: PricingTable, *,
+                 nous_version: str, source_sha256: str,
+                 smt_spec_sha256: str, pricing_sha256: str,
+                 clock: Callable[[], str] | None = None) -> None:
         if sys.version_info < (3, 11):
             _refuse(60, "Python %d.%d; 3.11 or later is required"
                     % tuple(sys.version_info[:2]))
@@ -170,7 +181,7 @@ class NousRecorder(BaseCallbackHandler):
         if pricing.sha256() != pricing_sha256:
             _refuse(63, "the pricing table is not the one pricing_sha256 "
                         "names")
-        minds = {}
+        minds: dict[str, str] = {}
         for s in doc["souls"]:
             try:
                 minds[s["name"]] = pricing.resolve(s["mind"])[0]
@@ -187,18 +198,20 @@ class NousRecorder(BaseCallbackHandler):
         self._events = frozenset(doc["events"])
         self._core = core
         self._lock = threading.Lock()
-        self._open: dict = {}
+        self._open: dict[UUID, Any] = {}
         self._ticks: dict[str, int] = {}
         self._asks: dict[str, tuple[str, int]] = {}
         self._marks: list[tuple[int, str]] = []
         self._fault: str | None = None
-        self._runs: set = set()
+        self._runs: set[UUID] = set()
         self._top = False
-        self._thread = None
+        self._thread: Any = None
 
     @classmethod
-    def from_manifest(cls, declaration: bytes, pricing, manifest: str, *,
-                      clock=None) -> "NousRecorder":
+    def from_manifest(cls, declaration: bytes, pricing: PricingTable,
+                      manifest: str, *,
+                      clock: Callable[[], str] | None = None
+                      ) -> NousRecorder:
         """A recorder bound to the manifest nous verify wrote for this
         declaration's .nous: its text, whose digests are taken from it.
         The signature is checked against the key the manifest carries,
@@ -222,14 +235,16 @@ class NousRecorder(BaseCallbackHandler):
 
     @property
     def event_count(self) -> int:
-        return self._core.event_count
+        count: int = self._core.event_count
+        return count
 
     @property
-    def marks(self) -> tuple:
+    def marks(self) -> tuple[tuple[int, str], ...]:
         with self._lock:
             return tuple(self._marks)
 
-    def _guard(self, name: str, fn, *args) -> None:
+    def _guard(self, name: str, fn: Callable[..., None], *args: Any
+               ) -> None:
         try:
             with self._lock:
                 fn(*args)
@@ -241,43 +256,58 @@ class NousRecorder(BaseCallbackHandler):
     def _mark(self, code: int, reason: str) -> None:
         self._marks.append((code, reason))
 
-    def on_chain_start(self, serialized, inputs, *, run_id,
-                       parent_run_id=None, tags=None, metadata=None,
-                       **kwargs):
+    def on_chain_start(self, serialized: dict[str, Any], inputs: Any, *,
+                       run_id: UUID, parent_run_id: UUID | None = None,
+                       tags: list[str] | None = None,
+                       metadata: dict[str, Any] | None = None,
+                       **kwargs: Any) -> None:
         self._guard("on_chain_start", self._on_run, run_id, parent_run_id,
                     inputs, metadata)
 
-    def on_retriever_start(self, serialized, query, *, run_id,
-                           parent_run_id=None, tags=None, metadata=None,
-                           **kwargs):
+    def on_retriever_start(self, serialized: dict[str, Any], query: str, *,
+                           run_id: UUID, parent_run_id: UUID | None = None,
+                           tags: list[str] | None = None,
+                           metadata: dict[str, Any] | None = None,
+                           **kwargs: Any) -> None:
         self._guard("on_retriever_start", self._runs.add, run_id)
 
-    def on_chat_model_start(self, serialized, messages, *, run_id,
-                            parent_run_id=None, tags=None, metadata=None,
-                            **kwargs):
+    def on_chat_model_start(self, serialized: dict[str, Any],
+                            messages: list[list[BaseMessage]], *,
+                            run_id: UUID, parent_run_id: UUID | None = None,
+                            tags: list[str] | None = None,
+                            metadata: dict[str, Any] | None = None,
+                            **kwargs: Any) -> None:
         self._guard("on_chat_model_start", self._on_start, run_id,
                     metadata, kwargs.get("invocation_params"))
 
-    def on_llm_start(self, serialized, prompts, *, run_id,
-                     parent_run_id=None, tags=None, metadata=None,
-                     **kwargs):
+    def on_llm_start(self, serialized: dict[str, Any], prompts: list[str], *,
+                     run_id: UUID, parent_run_id: UUID | None = None,
+                     tags: list[str] | None = None,
+                     metadata: dict[str, Any] | None = None,
+                     **kwargs: Any) -> None:
         self._guard("on_llm_start", self._on_completion_start, run_id)
 
-    def on_llm_end(self, response, *, run_id, parent_run_id=None,
-                   **kwargs):
+    def on_llm_end(self, response: LLMResult, *, run_id: UUID,
+                   parent_run_id: UUID | None = None,
+                   **kwargs: Any) -> None:
         self._guard("on_llm_end", self._on_end, run_id, response)
 
-    def on_llm_error(self, error, *, run_id, parent_run_id=None,
-                     **kwargs):
+    def on_llm_error(self, error: BaseException, *, run_id: UUID,
+                     parent_run_id: UUID | None = None,
+                     **kwargs: Any) -> None:
         self._guard("on_llm_error", self._on_error, run_id)
 
-    def on_tool_start(self, serialized, input_str, *, run_id,
-                      parent_run_id=None, tags=None, metadata=None,
-                      inputs=None, **kwargs):
+    def on_tool_start(self, serialized: dict[str, Any], input_str: str, *,
+                      run_id: UUID, parent_run_id: UUID | None = None,
+                      tags: list[str] | None = None,
+                      metadata: dict[str, Any] | None = None,
+                      inputs: dict[str, Any] | None = None,
+                      **kwargs: Any) -> None:
         self._guard("on_tool_start", self._on_tool, run_id, serialized,
                     kwargs.get("tool_call_id"))
 
-    def _on_run(self, run_id, parent, inputs, metadata) -> None:
+    def _on_run(self, run_id: UUID, parent: UUID | None, inputs: Any,
+                metadata: Any) -> None:
         nested = parent is not None and parent in self._runs
         self._runs.add(run_id)
         if nested:
@@ -292,7 +322,7 @@ class NousRecorder(BaseCallbackHandler):
             self._mark(71, "a second run on one recorder; make a new one "
                            "for each run")
 
-    def _on_start(self, run_id, metadata, params) -> None:
+    def _on_start(self, run_id: UUID, metadata: Any, params: Any) -> None:
         if run_id in self._open:
             self._mark(68, "a model call started twice")
         self._open[run_id] = _UNSUPPORTED
@@ -323,18 +353,18 @@ class NousRecorder(BaseCallbackHandler):
         self._ticks[soul] = tick + 1
         self._open[run_id] = (soul, tick)
 
-    def _on_completion_start(self, run_id) -> None:
+    def _on_completion_start(self, run_id: UUID) -> None:
         self._mark(65, "a completion-model call is outside v1")
         self._open[run_id] = _UNSUPPORTED
 
-    def _take(self, run_id):
+    def _take(self, run_id: UUID) -> tuple[str, int] | None:
         if run_id not in self._open:
             self._mark(68, "a model call ended without a start")
             return None
         entry = self._open.pop(run_id)
         return None if entry is _UNSUPPORTED else entry
 
-    def _on_end(self, run_id, response) -> None:
+    def _on_end(self, run_id: UUID, response: Any) -> None:
         entry = self._take(run_id)
         if entry is None:
             return
@@ -385,13 +415,14 @@ class NousRecorder(BaseCallbackHandler):
                     return
         self._core.record_llm_call(soul, tick, tin, tout)
 
-    def _on_error(self, run_id) -> None:
+    def _on_error(self, run_id: UUID) -> None:
         entry = self._take(run_id)
         if entry is not None:
             soul, tick = entry
             self._core.record_llm_call(soul, tick, 0, 0)
 
-    def _on_tool(self, run_id, serialized, tool_call_id) -> None:
+    def _on_tool(self, run_id: UUID, serialized: Any,
+                 tool_call_id: Any) -> None:
         self._runs.add(run_id)
         name = (serialized.get("name") if isinstance(serialized, dict)
                 else None)
@@ -411,7 +442,7 @@ class NousRecorder(BaseCallbackHandler):
         soul, tick = ask
         self._core.record_tool_call(soul, tick, "0", action=name)
 
-    def finalize(self):
+    def finalize(self) -> TraceEnvelope:
         """The unsigned TraceEnvelope, or RecorderRefused."""
         with self._lock:
             if self._fault is not None:

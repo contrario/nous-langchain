@@ -25,6 +25,10 @@ import os
 import re
 import sys
 import tempfile
+from typing import TYPE_CHECKING, Any, NoReturn
+
+if TYPE_CHECKING:
+    StrPath = str | os.PathLike[str]
 
 SCHEMA = "nous-langchain/decl/1"
 MAX_BYTES = 65536
@@ -82,7 +86,8 @@ RESERVED = frozenset((
 
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _TIER = re.compile(r"Tier[0-3][A-B]?|Groq|Together|Fireworks|Cerebras")
-_PART = re.compile(r"[0-9]+[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*|[0-9]+")
+_PART = re.compile(r"[0-9]+[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*"
+                   r"|[0-9]+")
 _COST = re.compile(r"[0-9]{1,12}(\.[0-9]{1,12})?")
 _ZERO = re.compile(r"0[0-9]")
 
@@ -98,12 +103,12 @@ class EmitRefused(Exception):
         self.reason = reason
 
 
-def _refuse(code: int, reason: str):
+def _refuse(code: int, reason: str) -> NoReturn:
     raise EmitRefused(code, reason)
 
 
-def _pairs(pairs):
-    out = {}
+def _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
     for k, v in pairs:
         if k in out:
             _refuse(13, "duplicate key %r" % k)
@@ -111,11 +116,11 @@ def _pairs(pairs):
     return out
 
 
-def _no_constant(name):
+def _no_constant(name: str) -> NoReturn:
     _refuse(12, "non-finite number %s" % name)
 
 
-def _keys(obj, want, where):
+def _keys(obj: Any, want: tuple[str, ...], where: str) -> None:
     if not isinstance(obj, dict):
         _refuse(16, "%s is not an object" % where)
     got = tuple(sorted(obj))
@@ -123,20 +128,20 @@ def _keys(obj, want, where):
         _refuse(15, "%s keys %s, want %s" % (where, list(got), list(want)))
 
 
-def _int(v, lo, hi, where):
+def _int(v: object, lo: int, hi: int, where: str) -> int:
     if type(v) is not int or not lo <= v <= hi:
         _refuse(16, "%s must be an int in [%d, %d]" % (where, lo, hi))
     return v
 
 
-def _str(v, where):
+def _str(v: object, where: str) -> str:
     if type(v) is not str:
         _refuse(16, "%s must be a string" % where)
     return v
 
 
-def _name(v, where):
-    _str(v, where)
+def _name(v: object, where: str) -> str:
+    v = _str(v, where)
     if len(v) > MAX_NAME or not _WORD.fullmatch(v):
         _refuse(17, "%s %r is not an ASCII identifier" % (where, v))
     if v in RESERVED or _TIER.fullmatch(v):
@@ -144,8 +149,8 @@ def _name(v, where):
     return v
 
 
-def _model(v, where):
-    _str(v, where)
+def _model(v: object, where: str) -> str:
+    v = _str(v, where)
     parts = v.split("-")
     if len(v) > MAX_NAME or not _WORD.fullmatch(parts[0]):
         _refuse(19, "%s %r is not a model name" % (where, v))
@@ -158,7 +163,7 @@ def _model(v, where):
     return v
 
 
-def check(doc_bytes: bytes) -> dict:
+def check(doc_bytes: bytes) -> dict[str, Any]:
     """Return the declaration, normalized and sorted, or refuse."""
     if not isinstance(doc_bytes, (bytes, bytearray)):
         _refuse(10, "input must be bytes")
@@ -179,10 +184,12 @@ def check(doc_bytes: bytes) -> dict:
         _refuse(14, "schema %r, want %r" % (doc["schema"], SCHEMA))
     w = doc["world"]
     _keys(w, _WORLD, "world")
-    world = {"name": _name(w["name"], "world name"),
-             "cost_cap": _str(w["cost_cap"], "cost_cap"),
-             "currency": _str(w["currency"], "currency"),
-             "max_ticks": _int(w["max_ticks"], 1, MAX_TICKS, "max_ticks")}
+    world: dict[str, Any] = {
+        "name": _name(w["name"], "world name"),
+        "cost_cap": _str(w["cost_cap"], "cost_cap"),
+        "currency": _str(w["currency"], "currency"),
+        "max_ticks": _int(w["max_ticks"], 1, MAX_TICKS, "max_ticks"),
+    }
     if not _COST.fullmatch(world["cost_cap"]):
         _refuse(21, "cost_cap %r is not a decimal" % world["cost_cap"])
     if "." in world["cost_cap"]:
@@ -196,7 +203,7 @@ def check(doc_bytes: bytes) -> dict:
     if (not isinstance(souls_in, list)
             or not 1 <= len(souls_in) <= MAX_SOULS):
         _refuse(24, "souls must be a list of 1 to %d" % MAX_SOULS)
-    souls = []
+    souls: list[dict[str, Any]] = []
     for i, s in enumerate(souls_in):
         where = "soul %d" % i
         _keys(s, _SOUL, where)
@@ -220,7 +227,7 @@ def check(doc_bytes: bytes) -> dict:
             "events": sorted(events)}
 
 
-def canonical(doc: dict) -> bytes:
+def canonical(doc: dict[str, Any]) -> bytes:
     return json.dumps(doc, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=True).encode("ascii")
 
@@ -244,7 +251,7 @@ def emit_bytes(doc_bytes: bytes) -> str:
     return "\n".join(out) + "\n"
 
 
-def write_text(text: str, out_path) -> None:
+def write_text(text: str, out_path: StrPath) -> None:
     out_path = os.fspath(out_path)
     d = os.path.dirname(os.path.abspath(out_path))
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".nous_langchain_")
@@ -261,13 +268,13 @@ def write_text(text: str, out_path) -> None:
         raise
 
 
-def write(doc_bytes: bytes, out_path) -> str:
+def write(doc_bytes: bytes, out_path: StrPath) -> str:
     text = emit_bytes(doc_bytes)
     write_text(text, out_path)
     return text
 
 
-def main(argv) -> int:
+def main(argv: list[str]) -> int:
     if len(argv) != 2:
         sys.stderr.write("usage: python3 -I -m nous_langchain.emit IN OUT\n")
         return 64

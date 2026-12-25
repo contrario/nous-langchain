@@ -59,6 +59,46 @@ jobs:
           NLC_CORE_REPO: ${{ github.workspace }}/core
         run: python -m pytest -q
 
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --require-hashes --no-deps -r .github/uv.txt
+          uv pip install --python "$(command -v python)" \
+            --group check "nous-lang[smt]" -e ".[test,record]"
+      - name: The core that was installed
+        id: core
+        run: |
+          V="$(python -c 'import importlib.metadata as m; print(m.version("nous-lang"))')"
+          echo "ref=v${V}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          repository: contrario/nous
+          ref: ${{ steps.core.outputs.ref }}
+          path: core
+          persist-credentials: false
+      - name: Types
+        run: |
+          python -m mypy -p nous_langchain
+          python -m mypy tools
+      - name: Every line and branch of the package is run by a test
+        env:
+          NLC_CORE_REPO: ${{ github.workspace }}/core
+        run: |
+          python -m coverage run -m pytest -q
+          python -m coverage combine -q
+          python -m coverage report
+
   dist:
     uses: ./.github/workflows/dist.yml
     permissions:
@@ -66,12 +106,12 @@ jobs:
 
   all:
     if: ${{ always() }}
-    needs: [test, dist]
+    needs: [test, checks, dist]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Every leg passed
         env:
-          RESULTS: ${{ needs.test.result }} ${{ needs.dist.result }}
-        run: test "${RESULTS}" = "success success"
+          RESULTS: ${{ needs.test.result }} ${{ needs.checks.result }} ${{ needs.dist.result }}
+        run: test "${RESULTS}" = "success success success"
