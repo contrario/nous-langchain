@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-26)
 
 Runs that 0.1.1 recorded are refused in three cases, so read this before
 upgrading.
@@ -25,8 +25,8 @@ upgrading.
   tools pinned by hash, and published only if the two builds match.
   tools/check_dist.py compares published files with the commit.
 - README: a model call from a thread a node starts itself is not seen;
-  how to price a dated model id; core's reasoning multiplier, which
-  0.1.1's README describes as core before 13.0.0 applied it.
+  how to price a dated model id; core's reasoning multiplier on recorded
+  tokens ended with nous-lang 13.0.0, which 0.1.1's README does not say.
 
 ## 0.1.1 (2026-12-21)
 

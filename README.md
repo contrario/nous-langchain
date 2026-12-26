@@ -1,6 +1,6 @@
 # nous-langchain
 
-Status: 0.1.1, alpha.
+Status: 0.2.0, alpha.
 
     pip install nous-langchain              # the declaration writer
     pip install "nous-langchain[record]"    # with the recorder
