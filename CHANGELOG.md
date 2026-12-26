@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-26)
 
 Runs that 0.2.0 recorded with a model call missing are refused in one
 more case, so read this before upgrading.
@@ -17,6 +17,8 @@ more case, so read this before upgrading.
   LangChain model call of the process. It keeps ids, no content.
 - tools/check_dist.py names the commit it compared with; given an
   annotated tag, 0.2.0's printed the id of the tag object.
+- README: a thread that keeps another run's context, as a pool shared by
+  two runs on CPython 3.14 with thread_inherit_context.
 
 ## 0.2.0 (2026-12-26)
 
