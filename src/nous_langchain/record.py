@@ -20,8 +20,19 @@ argument or tool output is recorded.
 
 finalize() returns core's TraceEnvelope unsigned, with the trust triple
 witnessed_run, realized, unattested. This module holds no key; the
-envelope is signed elsewhere. A call made outside LangChain's callback
-manager is not seen.
+envelope is signed elsewhere.
+
+LangChain hands a model call to the recorder only with the run's
+callbacks. From the first recorded run on, this module also puts one
+handler of its own, the witness, into every LangChain model call of the
+process; it tells the recorders with an open run. A call the recorder did
+not get is refused (74) when it carries the namespace of one of the run's
+nodes, or when it started while a node ran and that node returned its
+answer. One that carries no namespace and whose answer no node returned
+may be other work: unmatched_calls counts it. A call LangChain does not
+make, or another process makes, is not seen. The witness is in the
+recorder's own process and is no independent record; it keeps run ids and
+message ids, no content.
 
 Every refusal is a RecorderRefused with a code:
   60 Python below 3.11            61 the declaration is refused
@@ -43,21 +54,28 @@ Every refusal is a RecorderRefused with a code:
   72 from_manifest: the manifest cannot be read, its signature does not
      verify, or core's verdict in it is not that the bound holds
   73 a core module imported here is not the file nous-lang installed
+  74 a model call of this run did not reach the recorder
 60 to 63, 72 and 73 are raised at construction. 65 to 69 and 71 are
 marked during the run and raised by finalize, the first one marked; 64,
-an open call (68) and 70 are found by finalize.
+74, an open call (68) and 70 are found by finalize. 64 comes first, then
+74: a missed model call can be the cause of a mark.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import importlib.metadata
 import importlib.util
 import os
 import sys
 import threading
+import weakref
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.messages import BaseMessage
+from langchain_core.tracers.context import register_configure_hook
 from pricing import PricingTable
 from trace_recorder import TraceRecorder, TraceRecorderError
 
@@ -67,11 +85,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from uuid import UUID
 
-    from langchain_core.messages import BaseMessage
     from langchain_core.outputs import LLMResult
     from trace_recorder import TraceEnvelope
 
 NO_NODE = "<no node>"
+NAMESPACE = "langgraph_checkpoint_ns"
 _UNSUPPORTED = object()
 ALLOW_IN = frozenset({"cache_read"})
 ALLOW_OUT = frozenset({"reasoning"})
@@ -149,6 +167,99 @@ def _resumes(inputs: Any) -> bool:
             and getattr(inputs, "resume", None) is not None)
 
 
+def _space(metadata: Any) -> str:
+    """The checkpoint namespace a run's metadata names, or ""."""
+    v = metadata.get(NAMESPACE) if isinstance(metadata, dict) else None
+    return v if isinstance(v, str) else ""
+
+
+def _message_ids(output: Any) -> set[str]:
+    """The ids of the messages in what a node returned, looked for in
+    dicts, lists, tuples, dataclasses (LangGraph's Command is one) and
+    pydantic models, known by their type's model_fields."""
+    ids: set[str] = set()
+    been: set[int] = set()
+    todo = [output]
+    while todo:
+        v = todo.pop()
+        if isinstance(v, BaseMessage):
+            if v.id:
+                ids.add(v.id)
+        elif id(v) not in been:
+            been.add(id(v))
+            if isinstance(v, dict):
+                todo.extend(v.values())
+            elif isinstance(v, (list, tuple)):
+                todo.extend(v)
+            elif hasattr(type(v), "model_fields"):
+                todo.extend(vars(v).values())
+            elif dataclasses.is_dataclass(v) and not isinstance(v, type):
+                todo.extend(getattr(v, f.name)
+                            for f in dataclasses.fields(v))
+    return ids
+
+
+class _Witness(BaseCallbackHandler):
+    """Sees each model call LangChain makes in this process and tells the
+    recorders with an open run. LangChain adds it through a context
+    variable whose default it is, so a thread without the run's context
+    has it as well. It holds the recorders weakly."""
+
+    run_inline = True
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._var: ContextVar[BaseCallbackHandler | None] | None = None
+        self._refs: tuple[weakref.ref[NousRecorder], ...] = ()
+
+    def watching(self, recorder: NousRecorder) -> bool:
+        return any(r() is recorder for r in self._refs)
+
+    def watch(self, recorder: NousRecorder) -> None:
+        self.drop(recorder)
+        with self._lock:
+            if self._var is None:
+                self._var = ContextVar("nous_langchain_witness",
+                                       default=self)
+                register_configure_hook(self._var, inheritable=False)
+            self._refs += (weakref.ref(recorder),)
+
+    def drop(self, recorder: NousRecorder) -> None:
+        with self._lock:
+            self._refs = tuple(r for r in self._refs
+                               if r() is not None and r() is not recorder)
+
+    def _tell(self, name: str, run_id: UUID, what: Any) -> None:
+        for ref in self._refs:
+            recorder = ref()
+            if recorder is not None:
+                recorder._guard("witness", getattr(recorder, name), run_id,
+                                what)
+
+    def on_chat_model_start(self, serialized: dict[str, Any],
+                            messages: list[list[BaseMessage]], *,
+                            run_id: UUID, parent_run_id: UUID | None = None,
+                            tags: list[str] | None = None,
+                            metadata: dict[str, Any] | None = None,
+                            **kwargs: Any) -> None:
+        self._tell("_on_call", run_id, metadata)
+
+    def on_llm_start(self, serialized: dict[str, Any], prompts: list[str], *,
+                     run_id: UUID, parent_run_id: UUID | None = None,
+                     tags: list[str] | None = None,
+                     metadata: dict[str, Any] | None = None,
+                     **kwargs: Any) -> None:
+        self._tell("_on_call", run_id, metadata)
+
+    def on_llm_end(self, response: LLMResult, *, run_id: UUID,
+                   parent_run_id: UUID | None = None,
+                   **kwargs: Any) -> None:
+        self._tell("_on_answer", run_id, response)
+
+
+_WITNESS = _Witness()
+
+
 class NousRecorder(BaseCallbackHandler):
     """Pass it in one run's callbacks, and in those of its resumes; call
     finalize() once, after the run."""
@@ -206,6 +317,19 @@ class NousRecorder(BaseCallbackHandler):
         self._runs: set[UUID] = set()
         self._top = False
         self._thread: Any = None
+        # the watch: the open top runs; the running nodes, each with the
+        # number of model calls told before it; the nodes' namespaces;
+        # each call told, by order and namespace; those the recorder got;
+        # the ids of their answers; the answers of the others, by id, an
+        # id LangChain's cache can give twice; the nodes that returned one
+        self._tops: set[UUID] = set()
+        self._nodes: dict[UUID, tuple[str, int]] = {}
+        self._spaces: dict[str, str] = {}
+        self._calls: dict[UUID, tuple[int, str]] = {}
+        self._got: set[UUID] = set()
+        self._own: set[str] = set()
+        self._answers: dict[str, UUID] = {}
+        self._returned: dict[UUID, str] = {}
 
     @classmethod
     def from_manifest(cls, declaration: bytes, pricing: PricingTable,
@@ -243,6 +367,15 @@ class NousRecorder(BaseCallbackHandler):
         with self._lock:
             return tuple(self._marks)
 
+    @property
+    def unmatched_calls(self) -> int:
+        """Model calls LangChain made in this process during the run that
+        the recorder did not get and that nothing ties to the run or to
+        another graph: the run's own, their answers not returned by a
+        node, or other work."""
+        with self._lock:
+            return self._missed()[1]
+
     def _guard(self, name: str, fn: Callable[..., None], *args: Any
                ) -> None:
         try:
@@ -262,7 +395,17 @@ class NousRecorder(BaseCallbackHandler):
                        metadata: dict[str, Any] | None = None,
                        **kwargs: Any) -> None:
         self._guard("on_chain_start", self._on_run, run_id, parent_run_id,
-                    inputs, metadata)
+                    inputs, metadata, kwargs.get("name"))
+
+    def on_chain_end(self, outputs: Any, *, run_id: UUID,
+                     parent_run_id: UUID | None = None,
+                     **kwargs: Any) -> None:
+        self._guard("on_chain_end", self._on_run_end, run_id, outputs)
+
+    def on_chain_error(self, error: BaseException, *, run_id: UUID,
+                       parent_run_id: UUID | None = None,
+                       **kwargs: Any) -> None:
+        self._guard("on_chain_error", self._on_run_end, run_id, None)
 
     def on_retriever_start(self, serialized: dict[str, Any], query: str, *,
                            run_id: UUID, parent_run_id: UUID | None = None,
@@ -307,12 +450,18 @@ class NousRecorder(BaseCallbackHandler):
                     kwargs.get("tool_call_id"))
 
     def _on_run(self, run_id: UUID, parent: UUID | None, inputs: Any,
-                metadata: Any) -> None:
+                metadata: Any, name: Any) -> None:
         nested = parent is not None and parent in self._runs
         self._runs.add(run_id)
-        if nested:
-            return
         meta = metadata if isinstance(metadata, dict) else {}
+        if nested:
+            if isinstance(name, str) and name == meta.get("langgraph_node"):
+                self._nodes[run_id] = (name, len(self._calls))
+                if _space(meta):
+                    self._spaces[_space(meta)] = name
+            return
+        self._tops.add(run_id)
+        _WITNESS.watch(self)
         thread = meta.get("thread_id")
         if not self._top:
             self._top = True
@@ -322,7 +471,48 @@ class NousRecorder(BaseCallbackHandler):
             self._mark(71, "a second run on one recorder; make a new one "
                            "for each run")
 
+    def _on_run_end(self, run_id: UUID, outputs: Any) -> None:
+        if run_id in self._nodes:
+            node, before = self._nodes.pop(run_id)
+            late = {m: r for m, r in self._answers.items()
+                    if self._calls[r][0] >= before and m not in self._own}
+            if late:
+                for m in _message_ids(outputs) & late.keys():
+                    self._returned[late[m]] = node
+        if run_id in self._tops:
+            self._tops.remove(run_id)
+            if not self._tops:
+                _WITNESS.drop(self)
+
+    def _on_call(self, run_id: UUID, metadata: Any) -> None:
+        self._calls[run_id] = (len(self._calls), _space(metadata))
+
+    def _on_answer(self, run_id: UUID, response: Any) -> None:
+        if run_id not in self._calls:
+            return
+        ids = _message_ids([g.message for gs in response.generations
+                            for g in gs if hasattr(g, "message")])
+        if run_id in self._got:
+            self._own |= ids
+        else:
+            self._answers.update(dict.fromkeys(ids, run_id))
+
+    def _missed(self) -> tuple[list[str], int]:
+        """The nodes of the run's calls the recorder did not get, and the
+        number of calls nothing ties to the run or to another graph."""
+        ours, loose = [], 0
+        for run_id, (_, space) in self._calls.items():
+            if run_id in self._got:
+                continue
+            node = self._spaces.get(space) or self._returned.get(run_id)
+            if node is not None:
+                ours.append(node)
+            elif not space:
+                loose += 1
+        return ours, loose
+
     def _on_start(self, run_id: UUID, metadata: Any, params: Any) -> None:
+        self._got.add(run_id)
         if run_id in self._open:
             self._mark(68, "a model call started twice")
         self._open[run_id] = _UNSUPPORTED
@@ -354,6 +544,7 @@ class NousRecorder(BaseCallbackHandler):
         self._open[run_id] = (soul, tick)
 
     def _on_completion_start(self, run_id: UUID) -> None:
+        self._got.add(run_id)
         self._mark(65, "a completion-model call is outside v1")
         self._open[run_id] = _UNSUPPORTED
 
@@ -445,9 +636,15 @@ class NousRecorder(BaseCallbackHandler):
     def finalize(self) -> TraceEnvelope:
         """The unsigned TraceEnvelope, or RecorderRefused."""
         with self._lock:
+            _WITNESS.drop(self)
             if self._fault is not None:
                 _refuse(64, "the recorder faulted (%s); its record is "
                             "incomplete" % self._fault)
+            ours, _ = self._missed()
+            if ours:
+                _refuse(74, "%d model call(s) did not reach the recorder, "
+                            "the first in node %r; pass the node's config "
+                            "to the call" % (len(ours), ours[0]))
             if self._marks:
                 _refuse(*self._marks[0])
             if self._open:

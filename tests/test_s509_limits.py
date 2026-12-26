@@ -1,13 +1,17 @@
 """README's "Known limits", each measured here on the nous-lang and
 LangChain versions installed, so that the text and they cannot part."""
+import contextvars
 import importlib.metadata
 import json
 import re
 import textwrap
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import MessagesState
 
 from conftest import TODAY
 from g2_support import (Fake, agent, ai, chain, conform, invoke, kinds,
@@ -186,3 +190,28 @@ def test_l09_the_providers_clients_retry_twice():
     a = ChatAnthropic(model=MIND, api_key="x")
     o = ChatOpenAI(model="gpt-4o-mini", api_key="x")
     assert a._client.max_retries == o.root_client.max_retries == 2
+
+
+def test_l10_a_worker_that_keeps_the_first_runs_context(pricing):
+    """What a pool shared by two runs does on CPython 3.14 with
+    thread_inherit_context, done by hand on any version."""
+    assert "thread_inherit_context" in README
+    m, kept = Fake(model="gpt-4o-mini", script=[ai()]), []
+
+    def node(s):
+        if not kept:
+            kept.append(contextvars.copy_context())
+        with ThreadPoolExecutor(1) as ex:
+            return {"messages": [ex.submit(kept[0].run, m.invoke,
+                                           s["messages"]).result()]}
+    b = StateGraph(MessagesState)
+    b.add_node("model", node)
+    b.add_edge(START, "model")
+    b.add_edge("model", END)
+    g = b.compile()
+    decl = _decl(g, mind="gpt-4o-mini")
+    first, second = (recorder(decl, pricing) for _ in range(2))
+    invoke(g, first)
+    invoke(g, second)
+    assert _refused(second) == 74
+    assert len(kinds(first.finalize(), "llm_call")) == m.calls == 2

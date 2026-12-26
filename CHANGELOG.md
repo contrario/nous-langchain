@@ -1,7 +1,20 @@
 # Changelog
 
-## 0.2.1 (unreleased)
+## 0.3.0 (unreleased)
 
+Runs that 0.2.0 recorded with a model call missing are refused in one
+more case, so read this before upgrading.
+
+- Refused, 74: a model call of the run that did not reach the recorder,
+  as one given callbacks of its own or made in a thread a node starts
+  itself. 0.2.0 returned a trace without it, which core then checked and
+  certified as conforming. To have the call recorded, pass it the node's
+  config.
+- `NousRecorder.unmatched_calls` counts the model calls LangChain made in
+  the process during the run that the recorder did not get and cannot tie
+  to the run. They may be other work and are not refused.
+- From the first recorded run on, one handler of this package is in every
+  LangChain model call of the process. It keeps ids, no content.
 - tools/check_dist.py names the commit it compared with; given an
   annotated tag, 0.2.0's printed the id of the tag object.
 

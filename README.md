@@ -51,10 +51,25 @@ neither of those things; it writes the declaration.
   and an attempt that timed out may still have run at the provider. To
   have every attempt recorded, set the model's max_retries to 0 and
   retry with LangChain's ModelRetryMiddleware.
-- A model call made where LangChain's run context does not reach, as in
-  a thread a node starts itself, is not seen, and the trace does not
-  show that it is missing. A recorder left out of the run's callbacks
-  altogether is refused at finalize (70).
+- LangChain hands the recorder a model call only with the run's
+  callbacks. A call given callbacks of its own, or made in a thread a
+  node starts itself, does not reach it. Finalize refuses such a run
+  (74) when the call carries the context of one of the run's nodes, or
+  when it started while a node ran and that node returned its answer. To
+  have the call recorded, pass it the node's config:
+  `model.invoke(messages, config)`, in a thread too.
+- A call without that context whose answer no node returned is not
+  refused: it may be the run's or other work of the process.
+  `recorder.unmatched_calls` counts such calls, those that carry another
+  graph's context excepted. A model call LangChain does not make, as
+  through a provider's own SDK, or one another process makes, is not
+  seen, and nothing shows that it is missing.
+- To look for missed calls, the recorder puts one handler into every
+  LangChain model call of the process from its first recorded run on. It
+  keeps run ids and message ids, no content. It runs in the recorder's
+  own process and is no independent record.
+- A recorder left out of the run's callbacks altogether is refused at
+  finalize (70).
 - One recorder records one run. A second one, a batch included, is
   refused at finalize (71). A resume of the same run on its thread,
   after an interrupt or a breakpoint, is that run: pass the same
@@ -108,6 +123,11 @@ and with the newest.
   the binding check. NousRecorder.from_manifest takes the digests from
   the manifest instead, and refuses one whose signature does not verify
   (72) or that names another declaration or pricing table (63).
+- A thread that keeps another run's context. On CPython 3.14 with
+  thread_inherit_context, a thread pool shared by two runs keeps the
+  first run's context. The second run is refused (74), and the first
+  recorder, if not yet finalized, records the second run's call as its
+  own.
 - LangChain's LLM cache. A call answered from the cache is recorded as
   a full call with the cached token counts, and it uses a tick.
 - Reasoning, in core before 13.0.0. Core's conformance multiplied the

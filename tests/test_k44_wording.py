@@ -1,7 +1,8 @@
 """K4.4: the wording lint over the package's own text and tools/. It
 refuses a translation framing ("translat", "import your", "convert
-your"), any enforcement word, and the reserved claim words. Tests are not
-scanned: they hold the planted phrases that drive this check red."""
+your"), any enforcement word, the reserved claim words, and "complete",
+which no trace is called. Tests are not scanned: they hold the planted
+phrases that drive this check red."""
 import re
 from pathlib import Path
 
@@ -12,6 +13,7 @@ PATTERNS = [
     r"translat", r"import your", r"convert your", r"\benforc",
     r"\bprov(e|es|en|ed|ing)\b", r"\bproofs?\b", r"\bguarantee[sd]?\b",
     r"\bensure[sd]?\b", r"\bprevent(s|ed)?\b",
+    r"\bcomplete(ly|ness)?\b",
 ]
 _RX = [re.compile(p, re.IGNORECASE) for p in PATTERNS]
 
@@ -63,7 +65,8 @@ def test_package_text_is_clean():
     "it translates your agent", "Import your graph here",
     "convert your code", "LangChain enforces the bound",
     "this proves the cost", "a proof of the run",
-    "guaranteed safe", "ensures the cap", "prevents overspend"])
+    "guaranteed safe", "ensures the cap", "prevents overspend",
+    "a complete trace"])
 def test_each_pattern_fires(tmp_path, phrase):
     f = tmp_path / "x.md"
     f.write_text("clean line\n%s\n" % phrase)
