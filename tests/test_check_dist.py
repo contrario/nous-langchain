@@ -135,6 +135,24 @@ def test_c06_what_is_compared_is_the_commit_not_the_work_tree(repo,
     assert _run(repo, d, "HEAD~1")[0] == 0
 
 
+def test_c08_a_tag_is_named_by_its_commit(repo, tmp_path):
+    _git(repo, "tag", "-a", "v1.0", "-m", "x")
+    d = _write(tmp_path, _sdist(), _wheel())
+
+    def rev(name):
+        return subprocess.run(["git", "rev-parse", name], cwd=repo,
+                              capture_output=True, text=True).stdout.strip()
+    assert rev("v1.0") != rev("HEAD")
+    rc, out = _run(repo, d, "v1.0")
+    assert rc == 0 and "SAME as %s:" % rev("HEAD") in out, out
+
+
+@pytest.mark.parametrize("name", ["nowhere", "--all", "HEAD^{tree}", ""])
+def test_c09_what_is_no_commit_is_refused(repo, tmp_path, name):
+    rc, out = _run(repo, _write(tmp_path, _sdist(), _wheel()), name)
+    assert rc == 2 and "is no commit here" in out, out
+
+
 def test_c07_usage_and_a_third_file(repo, tmp_path):
     assert _run(repo)[0] == 64
     d = _write(tmp_path, _sdist(), _wheel())

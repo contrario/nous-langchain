@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 (unreleased)
+
+- tools/check_dist.py names the commit it compared with; given an
+  annotated tag, 0.2.0's printed the id of the tag object.
+
 ## 0.2.0 (2026-12-26)
 
 Runs that 0.1.1 recorded are refused in three cases, so read this before

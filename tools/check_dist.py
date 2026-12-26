@@ -35,6 +35,15 @@ def _git(*args: str) -> bytes:
     return p.stdout
 
 
+def resolve(name: str) -> str:
+    """The id of the commit a name stands for, through an annotated tag."""
+    p = subprocess.run(["git", "rev-parse", "--verify", "--quiet",
+                        name + "^{commit}"], capture_output=True, text=True)
+    if p.returncode != 0:
+        raise Differs("%r is no commit here" % name)
+    return p.stdout.strip()
+
+
 def tracked(commit: str) -> dict[str, bytes]:
     out = {}
     for row in _git("ls-tree", "-r", "-z", commit).split(b"\0"):
@@ -91,6 +100,7 @@ def check(dist: Path, commit: str) -> list[str]:
     if len(files) != 2 or len(wheels) != 1 or len(sdists) != 1:
         raise Differs("%s holds %s, not one wheel and one sdist"
                       % (dist, [f.name for f in files]))
+    commit = resolve(commit)
     tree = tracked(commit)
     project = tomllib.loads(tree["pyproject.toml"].decode())["project"]
     sdist = sdist_files(sdists[0])
@@ -121,8 +131,7 @@ def check(dist: Path, commit: str) -> list[str]:
         raise Differs("the description is not the commit's README.md")
     return ["%s  %s" % (hashlib.sha256(f.read_bytes()).hexdigest(), f.name)
             for f in files] + ["SAME as %s: %d files in the sdist, %d in the "
-                               "wheel" % (_git("rev-parse", commit).decode()
-                                          .strip(), len(tree), len(wheel))]
+                               "wheel" % (commit, len(tree), len(wheel))]
 
 
 def main(argv: list[str]) -> int:
