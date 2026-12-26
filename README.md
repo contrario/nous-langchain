@@ -47,11 +47,10 @@ neither of those things; it writes the declaration.
   recorded as unattested. An attempt that errors in LangChain is
   recorded with 0 tokens and counts as a tick; any charge for it is not
   seen. Attempts the provider's client retries inside one call are not
-  recorded at all: ChatOpenAI and ChatAnthropic retry twice by default
-  (langchain-openai 1.8.5, langchain-anthropic 1.7.13), and an attempt
-  that timed out may still have run at the provider. To have every
-  attempt recorded, set the model's max_retries to 0 and retry with
-  LangChain's ModelRetryMiddleware.
+  recorded at all: ChatOpenAI and ChatAnthropic retry twice by default,
+  and an attempt that timed out may still have run at the provider. To
+  have every attempt recorded, set the model's max_retries to 0 and
+  retry with LangChain's ModelRetryMiddleware.
 - A model call made where LangChain's run context does not reach, as in
   a thread a node starts itself, is not seen, and the trace does not
   show that it is missing. A recorder left out of the run's callbacks
@@ -70,14 +69,27 @@ neither of those things; it writes the declaration.
 
 ## Known limits
 
-Each was measured on this package at 23dab796, with nous-lang 11.0.0.
+Each is a test in tests/test_s509_limits.py, run with nous-lang 7.0.0
+and with the newest.
 
 - Model names. The recorder prices a call under the model name its
   request used. Core's shipped price table spells some names otherwise
   (gpt-5-2 for gpt-5.2, gemini-3-1-pro) and holds no dated ids, so a
   run on gpt-5.2, gemini-3.1-pro-preview, gemini-2.5-flash or
-  claude-haiku-4-5-20251001 is refused at finalize (65), not priced.
-- Module names. nous-lang installs 146 top-level modules, among them
+  claude-haiku-4-5-20251001 is refused at finalize (65), not priced. To
+  run on such a name, add an alias to your own copy of core's
+  pricing/defaults.toml, and give that file as P.toml in every step:
+
+  ```toml
+  [models."claude-haiku-4-5-20251001"]
+  alias_of = "claude-haiku-4-5"
+  ```
+
+  The declaration's mind stays claude-haiku-4-5. The alias is your
+  statement that the two are priced alike; it is part of the pricing
+  digest the manifest and the trace carry, so a check against a table
+  without it fails.
+- Module names. nous-lang installs over 100 top-level modules, among them
   pricing, parser and trace_recorder. An application directory holding
   its own pricing.py makes the recorder's import fail (ImportError) or,
   where that file defines PricingTable too, its construction (73).
@@ -98,11 +110,12 @@ Each was measured on this package at 23dab796, with nous-lang 11.0.0.
   (72) or that names another declaration or pricing table (63).
 - LangChain's LLM cache. A call answered from the cache is recorded as
   a full call with the cached token counts, and it uses a tick.
-- Reasoning, in core. Core's conformance multiplies output tokens by a
-  model's reasoning multiplier. For deepseek-r1 (5), a call of 1000 in
-  and 3000 out was priced 0.03355 by core against 0.00715 at list
-  rates. Where the provider's output_tokens already hold the reasoning
-  tokens, that counts them twice.
+- Reasoning, in core before 13.0.0. Core's conformance multiplied the
+  recorded output tokens by a model's reasoning multiplier: for
+  deepseek-r1 (5), a call of 1000 in and 3000 out was priced 0.03355
+  against 0.00715 at list rates. From 13.0.0 on it is priced 0.00715:
+  the recorded tokens are the billed ones, and the multiplier belongs to
+  the declared bound alone.
 
 ## Modules
 

@@ -76,4 +76,17 @@ def test_r06_workflow_pins_actions_and_confines_publish_rights():
 
 def test_r07_sdist_carries_the_test_tree():
     assert set(PY["tool"]["flit"]["sdist"]["include"]) == {
-        ".github/", ".gitignore", "tests/", "tools/"}
+        ".github/", ".gitignore", "CHANGELOG.md", "SECURITY.md",
+        "tests/", "tools/"}
+
+
+def test_r08_the_changelog_leads_with_this_version_or_the_next():
+    heads = re.findall(r"^## (\S+) \((unreleased|\d{4}-\d\d-\d\d)\)$",
+                       (ROOT / "CHANGELOG.md").read_text(), re.M)
+    v = PY["project"]["version"]
+    assert [d for _, d in heads[1:] if d == "unreleased"] == []
+    first, date = heads[0]
+    if date == "unreleased":
+        assert heads[1][0] == v and first != v
+    else:
+        assert first == v

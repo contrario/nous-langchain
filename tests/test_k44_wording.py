@@ -22,7 +22,8 @@ CORE_VALUE = ("record.py", 'VERDICT = "proven"')
 
 
 def scanned():
-    files = [ROOT / "README.md", ROOT / "LICENSE", ROOT / "pyproject.toml"]
+    files = [ROOT / n for n in ("README.md", "LICENSE", "pyproject.toml",
+                                "CHANGELOG.md", "SECURITY.md")]
     files += sorted((ROOT / "src").rglob("*.py"))
     files += sorted((ROOT / "tools").rglob("*.py"))
     return files
