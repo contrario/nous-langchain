@@ -3,6 +3,8 @@ name: tests
 # request, and as release.yml's test job: one definition for the three.
 # lowest-direct installs the lowest versions pyproject.toml admits,
 # highest the newest: the floors are read from there, not kept twice.
+# 3.14 is tried here and not declared in pyproject.toml: nous-lang and
+# langgraph do not declare it.
 # Core is checked out at the tag of the nous-lang that was installed.
 # dist.yml builds the wheel and the sdist, the ones release.yml publishes.
 
@@ -23,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
         resolution: [highest]
         include:
           - python: "3.11"

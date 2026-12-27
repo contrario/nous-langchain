@@ -131,7 +131,7 @@ def test_y07_both_ends_of_the_range():
     legs = {(p, r) for p in m["python"] for r in m["resolution"]}
     legs |= {(i["python"], i["resolution"]) for i in m["include"]}
     assert {("3.11", "lowest-direct"), ("3.11", "highest"),
-            ("3.13", "highest")} <= legs
+            ("3.13", "highest"), ("3.14", "highest")} <= legs
     assert "14.0.0" not in WF["tests.yml"] + WF["release.yml"]
 
 
