@@ -1,5 +1,7 @@
 """The flow as ruled at 08:57Z: record, seal, verify, certify, each
 step its own process, the trace in core's persisted form."""
+import dataclasses
+import importlib.metadata
 import json
 import os
 import re
@@ -10,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from conftest import TODAY, decl_b
-from g2_support import Fake, ai, chain, recorder
+from g2_support import Fake, ai, chain, recorder, spec_of
 from nous_langchain import emit as _emit
 from nous_langchain.emit import emit_bytes
 from nous_langchain.serialize import serialize
@@ -155,6 +157,25 @@ def test_the_readme_names_the_flow():
                                    "nous conformance certify")]
     assert all(i >= 0 for i in order) and order == sorted(order)
     assert "persisted_dict" in sec
+
+
+def test_the_readme_installs_the_solver_before_it_is_used():
+    text = (ROOT / "README.md").read_text()
+    install = text.find('       pip install "nous-lang[smt]"\n')
+    assert 0 <= install < text.find("       nous verify X.nous --smt ")
+    assert any(r.startswith("z3-solver") and "smt" in r.partition(";")[2]
+               for r in importlib.metadata.requires("nous-lang"))
+
+
+def test_the_readme_asks_for_one_core_version(pricing):
+    text = " ".join((ROOT / "README.md").read_text().split())
+    assert "Use one nous-lang version for all four steps" in text
+    graph = chain({"model": Fake(model=ROUTER, script=[ai()])})
+    spec = spec_of(serialize(graph, **decl_b(
+        souls={"model": {"mind": ROUTER, "tier": "Tier1", "input": 10,
+                         "output": 10}})), pricing)
+    other = dataclasses.replace(spec, nous_version="0.0.1")
+    assert other.sha256() != spec.sha256()
 
 
 def _verify_one(tmp, mind, day):

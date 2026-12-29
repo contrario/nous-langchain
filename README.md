@@ -155,10 +155,19 @@ and with the newest.
 
 ## Recording and sealing a run
 
-Each step is its own process. The first needs LangChain; the others
-need only nous-lang.
+Each step is its own process. The first needs LangChain and Z3; the
+others need only nous-lang.
 
-1. Record. First let core check the .nous and write its manifest:
+Use one nous-lang version for all four steps; the manifest names it
+(nous_version). The spec digest depends on it: a run recorded with
+15.0.0 passes step 3 there and fails it under 16.0.0.
+
+1. Record. The `record` extra does not install Z3, which the first
+   command needs:
+
+       pip install "nous-lang[smt]"
+
+   Let core check the .nous and write its manifest:
 
        nous verify X.nous --smt --prices P.toml --manifest-out m.json
 
