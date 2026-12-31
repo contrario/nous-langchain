@@ -147,6 +147,11 @@ def test_y08_the_installer_is_pinned_by_hash():
                     s["run"])
 
 
+def test_y15_no_advisory_is_ignored():
+    assert "pip-audit" in WF["weekly.yml"]
+    assert not [n for n, t in WF.items() if "--ignore-vuln" in t]
+
+
 def test_y09_the_suite_step_runs_when_the_range_is_too_narrow():
     steps = DOC["weekly.yml"]["jobs"]["latest"]["steps"]
     names = [s.get("name") for s in steps]
